@@ -1,111 +1,124 @@
+@import "tailwindcss";
+@import "@fontsource-variable/big-shoulders-display";
+@import "@fontsource-variable/hanken-grotesk";
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/*
+  NegmCinema — "Negm" is Arabic for star.
+  The look comes from an old picture palace: plum velvet seats, oxblood curtains,
+  the warm tungsten bulbs of the marquee, and the silver screen itself.
+*/
+@theme {
+  --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-marquee: "Big Shoulders Display Variable", "Hanken Grotesk Variable", ui-sans-serif, sans-serif;
 
-* {
-  -webkit-box-sizing: border-box;
-  -moz-box-sizing: border-box;
-  box-sizing: border-box;
-  padding:0;
-  margin:0;
+  --color-velvet: #170c12; /* page background: plum velvet, not grey-black */
+  --color-velvet-2: #21121a; /* raised surfaces */
+  --color-velvet-3: #2e1824; /* inputs, chips */
+  --color-curtain: #4a1424; /* oxblood curtain, used as light in gradients */
+  --color-bulb: #f2c14e; /* marquee bulb gold: the one accent */
+  --color-bulb-soft: #f7d98f;
+  --color-screen: #f4ede1; /* silver-screen white: text */
+  --color-projector: #9a93a3; /* muted text */
+  --color-ember: #e0473a; /* errors and destructive only */
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-progress: progress var(--hero-interval, 8s) linear forwards;
+  --animate-marquee-on: marquee-on 1100ms var(--ease-out-expo) both;
+
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+  @keyframes progress {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+  /* The hero title "lights up" like a marquee sign when a film changes. */
+  @keyframes marquee-on {
+    0% { opacity: 0; filter: brightness(0.3) blur(6px); letter-spacing: 0.04em; }
+    60% { opacity: 1; filter: brightness(1.35) blur(0); }
+    100% { opacity: 1; filter: brightness(1); letter-spacing: 0; }
+  }
 }
-body {
-  margin: 0;
-  font-family: "Roboto", sans-serif;
-  font-size:20px ;
-  background-color: #2c2c2c;
 
-}
 html {
-  scroll-behavior: smooth;
- 
-}
-//font
-.roboto-thin {
-  font-family: "Roboto", sans-serif;
-  font-weight: 100;
-  font-style: normal;
+  background: var(--color-velvet);
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
 }
 
-.roboto-light {
-  font-family: "Roboto", sans-serif;
-  font-weight: 300;
-  font-style: normal;
+body {
+  min-height: 100svh;
+  background: var(--color-velvet);
+  color: var(--color-screen);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01";
 }
 
-.roboto-regular {
-  font-family: "Roboto", sans-serif;
-  font-weight: 400;
-  font-style: normal;
+::selection {
+  background: var(--color-bulb);
+  color: var(--color-velvet);
 }
 
-.roboto-medium {
-  font-family: "Roboto", sans-serif;
-  font-weight: 500;
-  font-style: normal;
+:focus-visible {
+  outline: 2px solid var(--color-bulb);
+  outline-offset: 3px;
 }
 
-.roboto-bold {
-  font-family: "Roboto", sans-serif;
-  font-weight: 700;
-  font-style: normal;
+/* Lit marquee type: warm glow from the bulbs behind the letters. */
+.marquee-glow {
+  text-shadow:
+    0 0 24px rgb(242 193 78 / 0.35),
+    0 0 2px rgb(255 240 200 / 0.6);
 }
 
-.roboto-black {
-  font-family: "Roboto", sans-serif;
-  font-weight: 900;
-  font-style: normal;
+/* A row of marquee bulbs, drawn with a repeating radial gradient. */
+.bulbs {
+  height: 8px;
+  background: radial-gradient(circle, var(--color-bulb) 0 2px, rgb(242 193 78 / 0.25) 2.5px, transparent 4px) 0 50% / 16px 8px repeat-x;
+  filter: drop-shadow(0 0 4px rgb(242 193 78 / 0.6));
 }
 
-.roboto-thin-italic {
-  font-family: "Roboto", sans-serif;
-  font-weight: 100;
-  font-style: italic;
+/* Ticket stub: notched sides and a dashed perforation. */
+.ticket {
+  --notch: 9px;
+  mask:
+    radial-gradient(circle var(--notch) at 0 50%, transparent 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 50%, transparent 98%, #000) right / 51% 100% no-repeat;
 }
 
-.roboto-light-italic {
-  font-family: "Roboto", sans-serif;
-  font-weight: 300;
-  font-style: italic;
+/* Loading placeholders */
+.skeleton {
+  background: linear-gradient(90deg, var(--color-velvet-2) 0%, var(--color-velvet-3) 50%, var(--color-velvet-2) 100%);
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
 }
 
-.roboto-regular-italic {
-  font-family: "Roboto", sans-serif;
-  font-weight: 400;
-  font-style: italic;
+/* Off-screen rows skip layout and paint until they are near the viewport. */
+.defer-render {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
 }
 
-.roboto-medium-italic {
-  font-family: "Roboto", sans-serif;
-  font-weight: 500;
-  font-style: italic;
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-.roboto-bold-italic {
-  font-family: "Roboto", sans-serif;
-  font-weight: 700;
-  font-style: italic;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
-
-.roboto-black-italic {
-  font-family: "Roboto", sans-serif;
-  font-weight: 900;
-  font-style: italic;
-}
-
-
-
-
-
-.rectangle {
-  height:600px;
-  border-radius:15px;
-  background-color:#ffffff;
-  box-shadow:1px 4px 4px 1px rgba(85,85,85,0.25);
-}
-.shadowcus{
-  box-shadow:1px 4px 4px 1px rgba(85,85,85,0.25);
-}
-
-

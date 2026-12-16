@@ -1,0 +1,12 @@
+node_modules
+dist
+.vercel
+
+# Secrets: keep the TMDB key out of git
+.env
+.env.*
+!.env.example
+
+*.log
+.DS_Store
+*.tsbuildinfo
