@@ -20,7 +20,7 @@ const ALLOWED_PATHS = [
   /^discover\/movie$/,
   /^genre\/movie\/list$/,
   /^movie\/\d{1,9}$/,
-  /^movie\/\d{1,9}\/(credits|videos|recommendations)$/,
+  /^movie\/\d{1,9}\/(credits|videos|recommendations|reviews)$/,
   /^person\/\d{1,9}$/,
   /^person\/\d{1,9}\/movie_credits$/,
 ];

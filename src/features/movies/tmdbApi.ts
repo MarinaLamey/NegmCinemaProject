@@ -8,6 +8,7 @@ import type {
   Paged,
   Person,
   PersonCredits,
+  Review,
   SortKey,
   Videos,
 } from "../../lib/tmdb";
@@ -70,6 +71,9 @@ export const tmdbApi = createApi({
     getRecommendations: build.query<Paged<Movie>, number>({
       query: (id) => ({ url: "", params: { path: `movie/${id}/recommendations` } }),
     }),
+    getReviews: build.query<Paged<Review>, number>({
+      query: (id) => ({ url: "", params: { path: `movie/${id}/reviews` } }),
+    }),
     getPerson: build.query<Person, number>({
       query: (id) => ({ url: "", params: { path: `person/${id}` } }),
     }),
@@ -89,6 +93,7 @@ export const {
   useGetCreditsQuery,
   useGetVideosQuery,
   useGetRecommendationsQuery,
+  useGetReviewsQuery,
   useGetPersonQuery,
   useGetPersonCreditsQuery,
   usePrefetch,

@@ -58,6 +58,36 @@ export type Video = {
 
 export type Videos = { id: number; results: Video[] };
 
+export type Review = {
+  id: string;
+  author: string;
+  author_details: { name: string; username: string; avatar_path: string | null; rating: number | null };
+  content: string;
+  created_at: string;
+  url: string;
+};
+
+/**
+ * Review text from TMDB is user-written Markdown, sometimes with stray HTML.
+ * Reduce it to plain readable text (React still escapes whatever is left).
+ */
+export function reviewText(raw: string) {
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/(^|\s)[*_](\S.*?\S|\S)[*_](?=\s|$|[.,!?])/g, "$1$2")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export type Person = {
   id: number;
   name: string;

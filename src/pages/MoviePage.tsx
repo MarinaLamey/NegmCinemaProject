@@ -27,6 +27,7 @@ import { WatchlistButton } from "../components/WatchlistButton";
 import { ErrorState } from "../components/States";
 import { MovieRail, RailShell } from "../components/Rail";
 import { TrailerDialog } from "../components/TrailerDialog";
+import { Reviews } from "../components/Reviews";
 import { NotFoundPage } from "./NotFoundPage";
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
@@ -268,6 +269,8 @@ export function MoviePage() {
             ))}
           </RailShell>
         ) : null}
+
+        <Reviews movieId={m.id} title={m.title} />
 
         <MovieRail id="more-like-this" title="If you liked this" movies={recCards} loading={recs.isFetching && !recs.data} />
       </div>
