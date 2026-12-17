@@ -8,6 +8,7 @@ import { Sliders } from "../components/Icons";
 import { MovieGrid, MovieGridSkeleton } from "../components/MovieGrid";
 import { Pagination, readPage } from "../components/Pagination";
 import { EmptyState, ErrorState, PageHeader, pageShell } from "../components/States";
+import { describeApiError } from "../lib/apiError";
 
 const THIS_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: THIS_YEAR - 1949 }, (_, i) => THIS_YEAR + 1 - i);
@@ -35,7 +36,7 @@ export function DiscoverPage() {
   const minRating = readInt(params.get("rating"), 1, 9);
   const page = readPage(params.get("page"));
 
-  const { data, isFetching, isError, refetch } = useDiscoverQuery({ page, sort, genre, year, minRating });
+  const { data, isFetching, isError, error, refetch } = useDiscoverQuery({ page, sort, genre, year, minRating });
   const movies = useMemo(() => data?.results.map(toWatchItem), [data]);
   useScrollTo(page, "discover-title");
 
@@ -130,7 +131,7 @@ export function DiscoverPage() {
 
       <div aria-busy={pending || isFetching} className={pending ? "opacity-60 transition-opacity" : ""}>
         {isError ? (
-          <ErrorState onRetry={refetch} />
+          <ErrorState onRetry={refetch} message={describeApiError(error)} />
         ) : !movies || isFetching ? (
           <MovieGridSkeleton count={18} />
         ) : movies.length === 0 ? (

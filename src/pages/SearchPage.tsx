@@ -8,12 +8,13 @@ import { Search } from "../components/Icons";
 import { MovieGrid, MovieGridSkeleton } from "../components/MovieGrid";
 import { Pagination, readPage } from "../components/Pagination";
 import { EmptyState, ErrorState, PageHeader, pageShell } from "../components/States";
+import { describeApiError } from "../lib/apiError";
 
 export function SearchPage() {
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim().slice(0, 100);
   const page = readPage(params.get("page"));
-  const { data, isFetching, isError, refetch } = useSearchMoviesQuery(query ? { query, page } : skipToken);
+  const { data, isFetching, isError, error, refetch } = useSearchMoviesQuery(query ? { query, page } : skipToken);
   const movies = useMemo(() => data?.results.map(toWatchItem), [data]);
   useScrollTo(page, "results");
 
@@ -44,7 +45,7 @@ export function SearchPage() {
       />
 
       {isError ? (
-        <ErrorState onRetry={refetch} />
+        <ErrorState onRetry={refetch} message={describeApiError(error)} />
       ) : !movies || isFetching ? (
         <MovieGridSkeleton />
       ) : movies.length === 0 ? (

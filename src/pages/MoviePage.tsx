@@ -29,6 +29,7 @@ import { MovieRail, RailShell } from "../components/Rail";
 import { TrailerDialog } from "../components/TrailerDialog";
 import { Reviews } from "../components/Reviews";
 import { NotFoundPage } from "./NotFoundPage";
+import { describeApiError } from "../lib/apiError";
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 const languageName = (code: string) => {
@@ -81,7 +82,7 @@ export function MoviePage() {
   if (movie.isError) {
     const status = movie.error && "status" in movie.error ? movie.error.status : null;
     if (status === 404) return <NotFoundPage title="Film not found" />;
-    return <ErrorState onRetry={movie.refetch} />;
+    return <ErrorState onRetry={movie.refetch} message={describeApiError(movie.error)} />;
   }
   if (!movie.data || movie.isFetching) return <MovieSkeleton />;
 
