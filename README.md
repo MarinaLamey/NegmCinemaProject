@@ -2,6 +2,8 @@
 
 Browse popular and trending films, search the TMDB catalogue as you type, open a page for any film, and keep a personal watchlist.
 
+**Live app:** [negm-cinema-project.vercel.app](https://negm-cinema-project.vercel.app)
+
 **Stack:** React 19, TypeScript, Redux Toolkit (RTK Query + a watchlist slice), React Router 7, Tailwind CSS 4, Vite. A small server function proxies TMDB so the API key stays on the server.
 
 ## Features
