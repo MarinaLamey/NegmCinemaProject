@@ -24,6 +24,9 @@ export function SeatPage() {
   const [search, setSearch] = useSearchParams();
   const reducedMotion = usePrefersReducedMotion();
 
+  // Colour scheme being compared: ?look=red | blue | black (temporary, while one is chosen).
+  const lookParam = search.get("look");
+  const look = lookParam === "blue" || lookParam === "black" ? lookParam : "red";
   const seatParam = search.get("seat");
   const selectedId = seatParam && SEAT_BY_ID.has(seatParam) ? seatParam : null;
   const [mode, setMode] = useState<ViewMode>(selectedId ? "seat" : "overview");
@@ -90,6 +93,7 @@ export function SeatPage() {
               <div role="img" aria-label={seat ? `3D view of the screen from row ${seat.row}, seat ${seat.number}` : "3D view of the whole cinema"} className="size-full">
                 <CinemaScene
                   stills={stills}
+                  theme={look}
                   selectedId={selectedId}
                   mode={mode}
                   reducedMotion={reducedMotion}

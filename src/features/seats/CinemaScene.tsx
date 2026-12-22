@@ -24,7 +24,7 @@ import { FilmPass } from "three/examples/jsm/postprocessing/FilmPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { ROWS, SCREEN_CENTER_Y, SEATS, eyePosition } from "./auditorium";
-import { BACK_WALL_Z, buildAuditorium, SEAT_COLORS } from "./buildAuditorium";
+import { BACK_WALL_Z, buildAuditorium, type ThemeName } from "./buildAuditorium";
 import { averageColor } from "./textures";
 
 export type ViewMode = "overview" | "seat";
@@ -32,6 +32,8 @@ export type ViewMode = "overview" | "seat";
 type Props = {
   /** Stills from the film, best first. They play on the screen, crossfading. */
   stills: string[];
+  /** The room's colour scheme; read once, when the scene is built. */
+  theme: ThemeName;
   selectedId: string | null;
   mode: ViewMode;
   reducedMotion: boolean;
@@ -72,13 +74,13 @@ const CROSSFADE_MS = 2200;
  * lighting the room in their colours.
  * Frames are drawn only when something changes, so a still view costs nothing.
  */
-export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, onReady }: Props) {
+export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, onPick, onReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<Api | null>(null);
-  const latest = useRef({ onPick, onReady, reducedMotion, mode });
+  const latest = useRef({ onPick, onReady, reducedMotion, mode, theme });
 
   useEffect(() => {
-    latest.current = { onPick, onReady, reducedMotion, mode };
+    latest.current = { onPick, onReady, reducedMotion, mode, theme };
   });
 
   useEffect(() => {
@@ -109,8 +111,9 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
     roomEnv.dispose();
     pmrem.dispose();
 
-    const room = buildAuditorium({ maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), lowPower, environment });
-    const { scene, upholstery, screen } = room;
+    const room = buildAuditorium({ maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), lowPower, environment, themeName: latest.current.theme });
+    const { scene, upholstery, screen, colors } = room;
+    const perSeat = (mesh: { userData: { perSeat?: number } }) => mesh.userData.perSeat ?? 1;
     const camera = new PerspectiveCamera(45, 1, 0.1, 200);
 
     // ---- Post-processing, in HDR with multisampling.
@@ -142,7 +145,7 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
     const camTarget = new Vector3();
     let camFov = 45;
     const look = { yaw: 0, pitch: 0 };
-    let tween: { from: [Vector3, Vector3, number]; to: [Vector3, Vector3, number]; start: number; duration: number } | null = null;
+    let tween: { from: [Vector3, Vector3, number]; to: [Vector3, Vector3, number]; start: number; duration: number; lift: number } | null = null;
     let selected: string | null = null;
     let mode: ViewMode = latest.current.mode;
 
@@ -181,7 +184,7 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
         camFov = to[2];
         tween = null;
       } else {
-        tween = { from: [camPos.clone(), camTarget.clone(), camFov], to, start: performance.now(), duration: 1800 };
+        tween = { from: [camPos.clone(), camTarget.clone(), camFov], to, start: performance.now(), duration: 1800, lift: 1.2 };
       }
       invalidate();
     };
@@ -206,8 +209,11 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
     let hovered = -1;
     const paint = () => {
       SEATS.forEach((s, i) => {
-        const c = s.id === selected ? SEAT_COLORS.selected : i === hovered ? SEAT_COLORS.hover : SEAT_COLORS.idle;
-        upholstery.forEach((mesh) => mesh.setColorAt(i, c));
+        const c = s.id === selected ? colors.selected : i === hovered ? colors.hover : colors.idle;
+        upholstery.forEach((mesh) => {
+          const k = perSeat(mesh);
+          for (let j = 0; j < k; j++) mesh.setColorAt(i * k + j, c);
+        });
       });
       upholstery.forEach((mesh) => (mesh.instanceColor!.needsUpdate = true));
       room.highlightSeat(mode === "overview" && selected ? SEATS.find((s) => s.id === selected) ?? null : null);
@@ -222,7 +228,7 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const hit = raycaster.intersectObjects(upholstery, false)[0];
-      return hit?.instanceId ?? -1;
+      return hit?.instanceId === undefined ? -1 : Math.floor(hit.instanceId / perSeat(hit.object));
     };
 
     let down: { x: number; y: number; yaw: number; pitch: number } | null = null;
@@ -365,11 +371,11 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
     const frameLoop = (now: number) => {
       raf = requestAnimationFrame(frameLoop);
       if (tween) {
-        const t = Math.min(1, (now - tween.start) / tween.duration);
+        const t = Math.max(0, Math.min(1, (now - tween.start) / tween.duration));
         const k = easeInOutCubic(t);
         // Lift the path so the camera glides over the rows rather than through them.
         camPos.lerpVectors(tween.from[0], tween.to[0], k);
-        camPos.y += Math.sin(Math.PI * k) * 1.2;
+        camPos.y += Math.sin(Math.PI * k) * tween.lift;
         camTarget.lerpVectors(tween.from[1], tween.to[1], k);
         camFov = tween.from[2] + (tween.to[2] - tween.from[2]) * k;
         if (t >= 1) tween = null;
@@ -412,6 +418,20 @@ export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, o
 
     resize();
     moveCamera(latest.current.mode, true);
+    // The opening shot: from high above the front rows, the camera glides back over the
+    // seats to the back of the room while the house lights go down.
+    if (latest.current.mode === "overview" && !latest.current.reducedMotion) {
+      tween = {
+        from: [new Vector3(0, 7.2, 6.5), new Vector3(0, SCREEN_CENTER_Y - 0.4, 0), camFov + 8],
+        to: [camPos.clone(), camTarget.clone(), camFov],
+        start: performance.now() + 250,
+        duration: 5200,
+        lift: 0,
+      };
+      camPos.copy(tween.from[0]);
+      camTarget.copy(tween.from[1]);
+      camFov = tween.from[2];
+    }
     raf = requestAnimationFrame(frameLoop);
     latest.current.onReady(true);
 

@@ -8,7 +8,6 @@ import {
   DataTexture,
   DoubleSide,
   Euler,
-  ExtrudeGeometry,
   Float32BufferAttribute,
   Fog,
   HemisphereLight,
@@ -19,11 +18,12 @@ import {
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
+  Points,
+  PointsMaterial,
   Quaternion,
   RectAreaLight,
   Scene,
   ShaderMaterial,
-  Shape,
   SpotLight,
   SRGBColorSpace,
   TorusGeometry,
@@ -34,23 +34,42 @@ import {
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
-import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ROWS, SCREEN, SCREEN_CENTER_Y, SCREEN_RADIUS, SEATS, type Seat } from "./auditorium";
-import { acousticMaps, carpetMaps, upholsteryMaps } from "./textures";
+import { carpetMaps, upholsteryMaps, woodMaps } from "./textures";
 
 export const ROOM_HALF_WIDTH = 7.6;
 export const BACK_WALL_Z = ROWS[ROWS.length - 1].z + 2.8;
-export const CEILING_Y = 9.8;
-const PANEL_TOP = 7.6;
+export const CEILING_Y = 8.5;
+const PANEL_TOP = 7.1;
 
-export const SEAT_COLORS = {
-  idle: new Color(0x7d0c17),
-  hover: new Color(0xb8323f),
-  selected: new Color(0xd9a43a),
+export type ThemeName = "red" | "blue" | "black";
+
+/** A colour scheme for the room: seats, wood, lights and ceiling. */
+type Theme = {
+  seat: number;
+  hover: number;
+  selected: number;
+  sheen: number;
+  /** Seat side panels and the lower back shell. */
+  trim: number;
+  /** Multiplies the walnut texture: white keeps natural walnut, grey or black stains it. */
+  wood: number;
+  led: Color;
+  ceiling: number;
+  stars: Color;
+};
+
+export const THEMES: Record<ThemeName, Theme> = {
+  // Deep red seats, natural walnut, warm amber light.
+  red: { seat: 0x7d0c17, hover: 0xb8323f, selected: 0xd9a43a, sheen: 0xa8353f, trim: 0x1a1719, wood: 0xffffff, led: new Color(1, 0.58, 0.28), ceiling: 0x0b1020, stars: new Color(1, 0.9, 0.75) },
+  // Midnight-blue seats, smoked oak, cool white light.
+  blue: { seat: 0x15224a, hover: 0x2c4385, selected: 0xd9a43a, sheen: 0x5a78c0, trim: 0x15161b, wood: 0x8c8c94, led: new Color(0.72, 0.84, 1), ceiling: 0x060a18, stars: new Color(0.85, 0.9, 1) },
+  // Charcoal seats, ebony wood, gold light.
+  black: { seat: 0x1c1c20, hover: 0x3a3a42, selected: 0xd9a43a, sheen: 0x77767e, trim: 0x101012, wood: 0x3c3836, led: new Color(1, 0.7, 0.32), ceiling: 0x050507, stars: new Color(1, 0.86, 0.62) },
 };
 
 const ROOM_BG = 0x040406;
-const WARM_LED = new Color(1, 0.58, 0.28);
 
 /** What the screen shows: two stills and a crossfade between them, faded up from the dark screen. */
 export type ScreenSurface = {
@@ -63,8 +82,12 @@ export type ScreenSurface = {
 
 export type Auditorium = {
   scene: Scene;
-  /** Meshes whose instances are seats: picking and colouring use these. */
+  /**
+   * Meshes whose instances are seats: picking and colouring use these. Some have several
+   * instances per seat (the back's three rolls); `userData.perSeat` says how many.
+   */
   upholstery: InstancedMesh[];
+  colors: { idle: Color; hover: Color; selected: Color };
   screen: ScreenSurface;
   /** 0 = house lights up before the show, 1 = lights down and the film playing. */
   setShow: (k: number) => void;
@@ -111,48 +134,6 @@ function worldUV(geo: BufferGeometry, metresPerRepeat: number) {
 
 function box(w: number, h: number, d: number, x: number, y: number, z: number) {
   return new BoxGeometry(w, h, d).translate(x, y, z);
-}
-
-/** A rounded rectangle, centred, optionally narrower at the top. */
-function roundedRect(w: number, h: number, r: number, topInset = 0) {
-  const s = new Shape();
-  const x0 = -w / 2, x1 = w / 2, y0 = -h / 2, y1 = h / 2;
-  const tx0 = x0 + topInset, tx1 = x1 - topInset;
-  s.moveTo(x0 + r, y0);
-  s.lineTo(x1 - r, y0);
-  s.quadraticCurveTo(x1, y0, x1, y0 + r);
-  s.lineTo(tx1, y1 - r);
-  s.quadraticCurveTo(tx1, y1, tx1 - r, y1);
-  s.lineTo(tx0 + r, y1);
-  s.quadraticCurveTo(tx0, y1, tx0, y1 - r);
-  s.lineTo(x0, y0 + r);
-  s.quadraticCurveTo(x0, y0, x0 + r, y0);
-  return s;
-}
-
-/**
- * A padded cushion: a rounded outline extruded with a deep, soft bevel, then welded so
- * it shades smoothly all round (no hard CG edges), with fabric UVs projected from the front.
- */
-function cushion(w: number, h: number, r: number, depth: number, pad: number, topInset = 0) {
-  const raw = new ExtrudeGeometry(roundedRect(w, h, r, topInset), {
-    depth,
-    bevelEnabled: true,
-    bevelThickness: pad,
-    bevelSize: pad * 0.85,
-    bevelSegments: 7,
-    curveSegments: 10,
-  });
-  raw.translate(0, 0, -depth / 2);
-  raw.deleteAttribute("normal");
-  raw.deleteAttribute("uv");
-  const geo = mergeVertices(raw, 1e-4);
-  raw.dispose();
-  const p = geo.attributes.position;
-  const uv: number[] = [];
-  for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 4, p.getY(i) * 4 + p.getZ(i) * 4);
-  geo.setAttribute("uv", new Float32BufferAttribute(uv, 2));
-  return geo;
 }
 
 /** The dark screen before the show, and the film once it plays (crossfading between stills). */
@@ -251,11 +232,16 @@ export function buildAuditorium({
   maxAnisotropy,
   lowPower,
   environment,
+  themeName,
 }: {
   maxAnisotropy: number;
   lowPower: boolean;
   environment: Texture | null;
+  themeName: ThemeName;
 }): Auditorium {
+  const theme = THEMES[themeName];
+  const WARM_LED = theme.led;
+  const colors = { idle: new Color(theme.seat), hover: new Color(theme.hover), selected: new Color(theme.selected) };
   RectAreaLightUniformsLib.init();
   const scene = new Scene();
   scene.background = new Color(ROOM_BG);
@@ -279,14 +265,15 @@ export function buildAuditorium({
   // ---------------------------------------------------------------- Materials
   const fabric = upholsteryMaps();
   const carpet = carpetMaps();
-  const acoustic = acousticMaps();
-  [fabric.map, fabric.normalMap, carpet.map, carpet.normalMap, acoustic.map, acoustic.normalMap].forEach(t);
+  const wood = woodMaps();
+  [fabric.map, fabric.normalMap, carpet.map, carpet.normalMap, wood.map, wood.normalMap].forEach(t);
 
   const carpetMat = m(new MeshStandardMaterial({ map: carpet.map, normalMap: carpet.normalMap, roughness: 1 }));
-  const acousticMat = m(new MeshStandardMaterial({ map: acoustic.map, normalMap: acoustic.normalMap, roughness: 0.95 }));
+  const woodMat = m(new MeshStandardMaterial({ color: theme.wood, map: wood.map, normalMap: wood.normalMap, roughness: 0.55 }));
+  const feltMat = m(new MeshStandardMaterial({ color: 0x08080a, roughness: 1 }));
   const blackMat = m(new MeshStandardMaterial({ color: 0x050506, roughness: 1 }));
   const wallMat = m(new MeshStandardMaterial({ color: 0x0b0c0f, roughness: 0.9 }));
-  const ceilingMat = m(new MeshStandardMaterial({ color: 0x070709, roughness: 1 }));
+  const ceilingMat = m(new MeshStandardMaterial({ color: theme.ceiling, roughness: 1 }));
   // Fabric seats: a soft sheen at grazing angles is what makes fabric read as fabric.
   const upholsteryMat = m(
     new MeshPhysicalMaterial({
@@ -296,12 +283,13 @@ export function buildAuditorium({
       roughness: 0.88,
       sheen: 0.45,
       sheenRoughness: 0.5,
-      sheenColor: new Color(0xa8353f),
+      sheenColor: new Color(theme.sheen),
     }),
   );
   const sideFabricMat = m(
-    new MeshPhysicalMaterial({ color: 0x1c1b20, map: fabric.map, normalMap: fabric.normalMap, roughness: 0.9, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new Color(0x6a6870) }),
+    new MeshPhysicalMaterial({ color: theme.trim, map: fabric.map, normalMap: fabric.normalMap, roughness: 0.9, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new Color(0x6a6870) }),
   );
+  const shellMat = m(new MeshPhysicalMaterial({ color: theme.trim, roughness: 0.48, clearcoat: 0.2, clearcoatRoughness: 0.6 }));
   const leatherMat = m(new MeshPhysicalMaterial({ color: 0x121215, roughness: 0.62, clearcoat: 0.12, clearcoatRoughness: 0.7 }));
   const chromeMat = m(new MeshStandardMaterial({ color: 0xb8b8be, metalness: 1, roughness: 0.38 }));
   const ledMat = m(new MeshBasicMaterial({ color: WARM_LED.clone().multiplyScalar(4) }));
@@ -372,33 +360,37 @@ export function buildAuditorium({
   scene.add(steps);
 
   // ---------------------------------------------------------------- Walls
-  // Acoustic fabric panels with real depth and dark reveals between them, a slim warm
-  // LED in every third reveal, and a cove light along the top.
-  const panelGeos: BufferGeometry[] = [];
-  const revealGeos: BufferGeometry[] = [];
-  const panelW = 1.18, gap = 0.05;
+  // Vertical wood slats over black acoustic felt (the look of most new premium cinemas),
+  // with a slim LED line in the wall every few metres and a cove light along the top.
+  const slatGeos: BufferGeometry[] = [];
+  const ledGeos: BufferGeometry[] = [];
+  const slatW = 0.05, slatGap = 0.028, slatD = 0.035;
   for (const side of [-1, 1]) {
-    const x = side * (ROOM_HALF_WIDTH - 0.04);
+    const x = side * (ROOM_HALF_WIDTH - 0.05);
     let k = 0;
-    for (let z = 1.9; z + panelW < BACK_WALL_Z - 0.2; z += panelW + gap, k++) {
-      const bottom = floorAt(z + panelW) + 0.9;
-      panelGeos.push(worldUV(box(0.08, PANEL_TOP - bottom, panelW, x, (PANEL_TOP + bottom) / 2, z + panelW / 2), 0.9));
-      if (k % 3 === 2) revealGeos.push(box(0.03, PANEL_TOP - bottom - 0.3, 0.018, side * (ROOM_HALF_WIDTH - 0.06), (PANEL_TOP + bottom) / 2, z + panelW + gap / 2));
+    for (let z = 1.9; z < BACK_WALL_Z - 0.2; z += slatW + slatGap, k++) {
+      const bottom = floorAt(z) + 0.95;
+      if (k % 40 === 20) {
+        ledGeos.push(box(0.012, PANEL_TOP - bottom - 0.4, 0.018, side * (ROOM_HALF_WIDTH - 0.06), (PANEL_TOP + bottom) / 2, z + slatW / 2));
+        continue;
+      }
+      slatGeos.push(worldUV(box(slatD, PANEL_TOP - bottom, slatW, x, (PANEL_TOP + bottom) / 2, z + slatW / 2), 1.4));
     }
-    panelGeos.push(worldUV(box(0.08, 0.06, BACK_WALL_Z - 2, x, PANEL_TOP + 0.03, BACK_WALL_Z / 2 + 0.9), 0.9));
-    revealGeos.push(box(0.03, 0.03, BACK_WALL_Z - 2.2, side * (ROOM_HALF_WIDTH - 0.12), PANEL_TOP + 0.08, BACK_WALL_Z / 2 + 0.9));
+    ledGeos.push(box(0.03, 0.03, BACK_WALL_Z - 2.2, side * (ROOM_HALF_WIDTH - 0.12), PANEL_TOP + 0.08, BACK_WALL_Z / 2 + 0.9));
+    // Felt behind the slats, from the dado up.
+    scene.add(new Mesh(g(box(0.02, PANEL_TOP, BACK_WALL_Z - 1.9, side * (ROOM_HALF_WIDTH - 0.015), PANEL_TOP / 2, (BACK_WALL_Z + 1.9) / 2)), feltMat));
   }
-  // Back wall panels, either side of the projection window.
-  for (let x = -ROOM_HALF_WIDTH + 0.3; x + panelW < ROOM_HALF_WIDTH - 0.2; x += panelW + gap) {
-    const bottom = floorAt(BACK_WALL_Z) + 0.9;
-    panelGeos.push(worldUV(box(panelW, PANEL_TOP - bottom, 0.08, x + panelW / 2, (PANEL_TOP + bottom) / 2, BACK_WALL_Z - 0.04), 0.9));
+  for (let x = -ROOM_HALF_WIDTH + 0.2; x < ROOM_HALF_WIDTH - 0.2; x += slatW + slatGap) {
+    if (Math.abs(x) < 0.9) continue; // the projection window
+    const bottom = floorAt(BACK_WALL_Z) + 0.95;
+    slatGeos.push(worldUV(box(slatW, PANEL_TOP - bottom, slatD, x + slatW / 2, (PANEL_TOP + bottom) / 2, BACK_WALL_Z - 0.05), 1.4));
   }
-  const panels = new Mesh(g(mergeGeometries(panelGeos)), acousticMat);
-  panelGeos.forEach((x) => x.dispose());
-  panels.receiveShadow = true;
-  scene.add(panels);
-  const reveals = new Mesh(g(mergeGeometries(revealGeos)), ledMat);
-  revealGeos.forEach((x) => x.dispose());
+  const slats = new Mesh(g(mergeGeometries(slatGeos)), woodMat);
+  slatGeos.forEach((x) => x.dispose());
+  slats.receiveShadow = true;
+  scene.add(slats);
+  const reveals = new Mesh(g(mergeGeometries(ledGeos)), ledMat);
+  ledGeos.forEach((x) => x.dispose());
   scene.add(reveals);
 
   for (const side of [-1, 1]) {
@@ -407,11 +399,22 @@ export function buildAuditorium({
   scene.add(new Mesh(g(box(ROOM_HALF_WIDTH * 2, CEILING_Y, 0.05, 0, CEILING_Y / 2, BACK_WALL_Z + 0.025)), wallMat));
   scene.add(new Mesh(g(box(ROOM_HALF_WIDTH * 2, 0.05, BACK_WALL_Z + 1, 0, CEILING_Y + 0.025, (BACK_WALL_Z - 1) / 2)), ceilingMat));
 
-  // Small recessed downlights in the black ceiling.
-  const downlights = inst(new InstancedMesh(g(new CylinderGeometry(0.06, 0.06, 0.02, 16)), downMat, 24));
+  // A starlit ceiling of fibre-optic points (Negm is Arabic for star), and a few downlights.
+  const starCount = lowPower ? 900 : 1800;
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  for (const [size, share] of [[0.03, 0.8], [0.055, 0.2]] as const) {
+    const pos: number[] = [];
+    for (let i = 0; i < starCount * share; i++) pos.push((rand() * 2 - 1) * (ROOM_HALF_WIDTH - 0.3), CEILING_Y - 0.01, 1 + rand() * (BACK_WALL_Z - 1.5));
+    const geo = g(new BufferGeometry());
+    geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+    const stars = new Points(geo, m(new PointsMaterial({ color: theme.stars.clone().multiplyScalar(size > 0.04 ? 3 : 1.8), size, sizeAttenuation: true, depthWrite: false })));
+    scene.add(stars);
+  }
+  const downlights = inst(new InstancedMesh(g(new CylinderGeometry(0.06, 0.06, 0.02, 16)), downMat, 12));
   let d = 0;
-  for (const z of [4, 7.5, 11, 14.5, 18, 21.5]) {
-    for (const x of [-5.4, -1.8, 1.8, 5.4]) downlights.setMatrixAt(d++, mat4.makeTranslation(x, CEILING_Y - 0.01, z));
+  for (const z of [5, 10.5, 16, 21.5]) {
+    for (const x of [-5.4, 0, 5.4]) downlights.setMatrixAt(d++, mat4.makeTranslation(x, CEILING_Y - 0.01, z));
   }
   scene.add(downlights);
 
@@ -465,32 +468,21 @@ export function buildAuditorium({
   }
 
   // ---------------------------------------------------------------- Seats
-  // A premium cinema seat: a deep padded back that wraps a little round you, a separate
-  // headrest pillow, a sloped seat cushion, padded side panels, and black armrests with a
-  // chrome-ringed cup holder. Instance colours on the upholstery drive idle / hover / selected.
-  const backGeo = g(cushion(0.5, 0.56, 0.12, 0.06, 0.07, 0.035));
-  {
-    const p = backGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), y = p.getY(i);
-      // Wings come forwards at the sides; the lower back bulges a little for lumbar support.
-      p.setZ(i, p.getZ(i) - 0.07 * (x / 0.3) ** 2 - 0.025 * Math.exp(-(((y + 0.1) / 0.14) ** 2)));
-    }
-    backGeo.computeVertexNormals();
-  }
-  const headGeo = g(cushion(0.36, 0.1, 0.05, 0.03, 0.055));
-  headGeo.computeVertexNormals();
-  const seatGeo = g(cushion(0.46, 0.44, 0.1, 0.05, 0.06));
-  seatGeo.rotateX(-Math.PI / 2);
-  seatGeo.computeVertexNormals();
-
+  // A premium cinema seat, built the way they are upholstered: three plump vertical rolls
+  // and a headrest roll on a padded back panel, a hard shell over the lower back, a deep
+  // seat cushion, fabric side panels, and black armrests with a chrome-ringed cup holder.
+  // Instance colours on the upholstery drive idle / hover / selected.
   const N = SEATS.length;
-  const seatMesh = inst(new InstancedMesh(seatGeo, upholsteryMat, N));
-  const backMesh = inst(new InstancedMesh(backGeo, upholsteryMat, N));
-  const headMesh = inst(new InstancedMesh(headGeo, upholsteryMat, N));
+  const seatMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.56, 0.17, 0.52, 5, 0.075)), upholsteryMat, N));
+  const rollMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.185, 0.58, 0.12, 5, 0.058)), upholsteryMat, N * 3));
+  const headMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.52, 0.14, 0.13, 5, 0.06)), upholsteryMat, N));
+  const panelMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.62, 0.8, 0.09, 4, 0.04)), upholsteryMat, N));
+  const shellMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.6, 0.44, 0.05, 3, 0.022)), shellMat, N));
   const baseMesh = inst(new InstancedMesh(g(new BoxGeometry(0.42, 0.34, 0.36)), blackMat, N));
+  rollMesh.userData.perSeat = 3;
 
   const armSpots: Matrix4[] = [];
+  const blockEnds: { seat: Seat; side: number; m: Matrix4 }[] = [];
   const q = new Quaternion();
   const up = new Vector3(0, 1, 0);
   const one = new Vector3(1, 1, 1);
@@ -498,20 +490,32 @@ export function buildAuditorium({
   const tmp = new Matrix4();
   const recline = new Matrix4().makeRotationFromEuler(new Euler(0.17, 0, 0)); // backs lean away from the screen
   const seatTilt = new Matrix4().makeRotationFromEuler(new Euler(0.06, 0, 0)); // front edge slightly raised
+  const rollTurn = [new Matrix4().makeRotationY(-0.22), new Matrix4(), new Matrix4().makeRotationY(0.22)];
   SEATS.forEach((s, i) => {
     q.setFromAxisAngle(up, s.yaw);
     base.compose(new Vector3(s.x, s.y, s.z), q, one);
-    seatMesh.setMatrixAt(i, tmp.copy(base).multiply(mat4.makeTranslation(0, 0.43, -0.07)).multiply(seatTilt));
-    const backM = new Matrix4().copy(base).multiply(mat4.makeTranslation(0, 0.86, 0.25)).multiply(recline);
-    backMesh.setMatrixAt(i, backM);
-    headMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, 0.29, -0.075)));
+    seatMesh.setMatrixAt(i, tmp.copy(base).multiply(mat4.makeTranslation(0, 0.44, -0.07)).multiply(seatTilt));
+    const backM = new Matrix4().copy(base).multiply(mat4.makeTranslation(0, 0.88, 0.26)).multiply(recline);
+    panelMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, 0.02, 0.04)));
+    shellMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, -0.2, 0.1)));
+    [-1, 0, 1].forEach((k, j) => {
+      // The side rolls sit a little forward and turn in, so the back wraps round you.
+      rollMesh.setMatrixAt(i * 3 + j, tmp.copy(backM).multiply(mat4.makeTranslation(k * 0.185, -0.04, -0.045 - Math.abs(k) * 0.025)).multiply(rollTurn[j]));
+    });
+    headMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, 0.33, -0.04)));
     baseMesh.setMatrixAt(i, tmp.copy(base).multiply(mat4.makeTranslation(0, 0.17, 0)));
     armSpots.push(new Matrix4().copy(base).multiply(mat4.makeTranslation(0.335, 0, 0)));
     const prev = SEATS[i - 1];
+    const next = SEATS[i + 1];
     if (!prev || prev.rowIndex !== s.rowIndex || s.x - prev.x > 0.9) {
       armSpots.push(new Matrix4().copy(base).multiply(mat4.makeTranslation(-0.335, 0, 0)));
+      blockEnds.push({ seat: s, side: -1, m: new Matrix4().copy(base) });
     }
-    for (const mesh of [seatMesh, backMesh, headMesh]) mesh.setColorAt(i, SEAT_COLORS.idle);
+    if (!next || next.rowIndex !== s.rowIndex || next.x - s.x > 0.9) blockEnds.push({ seat: s, side: 1, m: new Matrix4().copy(base) });
+    seatMesh.setColorAt(i, colors.idle);
+    panelMesh.setColorAt(i, colors.idle);
+    headMesh.setColorAt(i, colors.idle);
+    for (let j = 0; j < 3; j++) rollMesh.setColorAt(i * 3 + j, colors.idle);
   });
 
   const A = armSpots.length;
@@ -526,21 +530,53 @@ export function buildAuditorium({
     cupWell.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.655, -0.23)));
   });
 
-  for (const mesh of [seatMesh, backMesh, headMesh, baseMesh, armPanel, armPad, cupRing]) {
+  for (const mesh of [seatMesh, rollMesh, headMesh, panelMesh, shellMesh, baseMesh, armPanel, armPad, cupRing]) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
   }
   scene.add(cupWell);
 
+  // Lit row letters on the aisle side of every row end, as in premium cinemas.
+  {
+    const c = document.createElement("canvas");
+    c.width = 64 * ROWS.length;
+    c.height = 64;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = "#fff";
+    ctx.font = "600 40px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ROWS.forEach((row, i) => ctx.fillText(row.letter, i * 64 + 32, 34));
+    const tex = t(new CanvasTexture(c));
+    tex.colorSpace = SRGBColorSpace;
+    const plates: BufferGeometry[] = [];
+    for (const end of blockEnds) {
+      const plate = new PlaneGeometry(0.075, 0.075);
+      const uv = plate.attributes.uv;
+      const i = end.seat.rowIndex;
+      for (let v = 0; v < uv.count; v++) uv.setX(v, (i + uv.getX(v)) / ROWS.length);
+      plate.applyMatrix4(new Matrix4().makeRotationY((end.side * Math.PI) / 2));
+      plate.applyMatrix4(new Matrix4().makeTranslation(end.side * 0.374, 0.5, -0.12));
+      plate.applyMatrix4(end.m);
+      plates.push(plate);
+    }
+    const plateMat = m(new MeshBasicMaterial({ map: tex, color: WARM_LED.clone().multiplyScalar(2.2) }));
+    const letters = new Mesh(g(mergeGeometries(plates)), plateMat);
+    plates.forEach((x) => x.dispose());
+    scene.add(letters);
+  }
+
   // ---------------------------------------------------------------- Show state
   const film = new Color(1, 0.95, 0.88);
   let show = 0;
   const applyLights = () => {
     const house = 1 - show;
-    hemi.intensity = 0.1 + 0.17 * house;
-    scene.environmentIntensity = 0.1 + 0.2 * house;
-    washes.forEach((w) => (w.intensity = 1.6 + 4.6 * house));
+    hemi.intensity = 0.14 + 0.16 * house;
+    scene.environmentIntensity = 0.12 + 0.2 * house;
+    washes.forEach((w) => (w.intensity = 2.6 + 4.4 * house));
     ledMat.color.copy(WARM_LED).multiplyScalar(1.2 + 3 * house);
     downMat.color.setRGB(1, 0.86, 0.68).multiplyScalar(1 + 3.5 * house);
     screenArea.color.copy(film);
@@ -556,7 +592,8 @@ export function buildAuditorium({
 
   return {
     scene,
-    upholstery: [seatMesh, backMesh, headMesh],
+    upholstery: [seatMesh, rollMesh, headMesh, panelMesh],
+    colors,
     screen,
     setShow: (k) => {
       show = k;

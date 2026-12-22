@@ -153,6 +153,29 @@ export function acousticMaps(): Maps {
   return { map: colourMap(size, tone, [22, 23, 28], [40, 41, 48]), normalMap: normalMap(size, height, 1.6) };
 }
 
+/**
+ * Walnut for the wall slats: long grain running up the slat (v), with gentle waves,
+ * darker figure lines and fine pores. Material colour can tint it (lighter or near-black).
+ */
+export function woodMaps(): Maps {
+  const size = 512;
+  const warp = fbm(size, 4, 4, 41);
+  const pores = fbm(size, 128, 1, 43);
+  const tone = new Float32Array(size * size);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      // Grain lines run along y: vary across x, wobble slowly with y.
+      const lines = 0.5 + 0.5 * Math.sin((x / size) * Math.PI * 2 * 14 + warp[i] * 9);
+      const figure = Math.pow(lines, 3);
+      tone[i] = 0.25 + 0.5 * (1 - figure) * (0.75 + 0.25 * warp[i]) + 0.12 * pores[i];
+      height[i] = 0.7 * (1 - figure) + 0.3 * pores[i];
+    }
+  }
+  return { map: colourMap(size, tone, [30, 17, 10], [120, 76, 46]), normalMap: normalMap(size, height, 0.8) };
+}
+
 /** The average colour of an image, used to tint the light the screen throws on the room. */
 export function averageColor(image: CanvasImageSource): Color {
   const c = document.createElement("canvas");

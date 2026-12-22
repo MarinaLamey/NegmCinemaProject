@@ -6,7 +6,7 @@
  * Pure data and maths: the 3D scene and the 2D seat map both read from here.
  */
 
-export const SCREEN = { width: 13, height: 13 / 2.39, bottom: 1.5 } as const;
+export const SCREEN = { width: 14.2, height: 14.2 / 2.39, bottom: 1.4 } as const;
 /** Radius of the screen's curve: the edges come about 1.2 m towards the seats. */
 export const SCREEN_RADIUS = 18;
 export const SCREEN_CENTER_Y = SCREEN.bottom + SCREEN.height / 2;
