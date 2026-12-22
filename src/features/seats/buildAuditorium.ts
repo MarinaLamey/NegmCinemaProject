@@ -37,6 +37,7 @@ import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLigh
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ROWS, SCREEN, SCREEN_CENTER_Y, SCREEN_RADIUS, SEATS, type Seat } from "./auditorium";
 import { carpetMaps, upholsteryMaps, woodMaps } from "./textures";
+import { pillow, sideStandard } from "./seatGeometry";
 
 export const ROOM_HALF_WIDTH = 7.6;
 // A cross-aisle walkway behind the last row, as in real cinemas (and room for the overview camera).
@@ -52,7 +53,7 @@ type Theme = {
   hover: number;
   selected: number;
   sheen: number;
-  /** Seat side panels and the lower back shell. */
+  /** Seat side panels between the seats. */
   trim: number;
   /** Multiplies the walnut texture: white keeps natural walnut, grey or black stains it. */
   wood: number;
@@ -90,7 +91,8 @@ export type Auditorium = {
    * instances per seat (the back's three rolls); `userData.perSeat` says how many.
    */
   upholstery: InstancedMesh[];
-  colors: { idle: Color; hover: Color; selected: Color };
+  /** idleEach: each seat's own resting colour (fabric varies a little seat to seat). */
+  colors: { idle: Color; hover: Color; selected: Color; idleEach: Color[] };
   screen: ScreenSurface;
   /** 0 = house lights up before the show, 1 = lights down and the film playing. */
   setShow: (k: number) => void;
@@ -253,7 +255,7 @@ export function buildAuditorium({
 }): Auditorium {
   const theme = THEMES[themeName];
   const WARM_LED = theme.led;
-  const colors = { idle: new Color(theme.seat), hover: new Color(theme.hover), selected: new Color(theme.selected) };
+  const colors = { idle: new Color(theme.seat), hover: new Color(theme.hover), selected: new Color(theme.selected), idleEach: [] as Color[] };
   RectAreaLightUniformsLib.init();
   const scene = new Scene();
   scene.background = new Color(ROOM_BG);
@@ -280,7 +282,7 @@ export function buildAuditorium({
   const wood = woodMaps();
   [fabric.map, fabric.normalMap, carpet.map, carpet.normalMap, wood.map, wood.normalMap].forEach(t);
 
-  const carpetMat = m(new MeshStandardMaterial({ map: carpet.map, normalMap: carpet.normalMap, roughness: 1 }));
+  const carpetMat = m(new MeshStandardMaterial({ color: 0x484848, map: carpet.map, normalMap: carpet.normalMap, roughness: 1 })); // dark, so the screen light doesn't turn it grey
   const woodMat = m(new MeshStandardMaterial({ color: theme.wood, map: wood.map, normalMap: wood.normalMap, roughness: 0.55 }));
   const feltMat = m(new MeshStandardMaterial({ color: 0x08080a, roughness: 1 }));
   const blackMat = m(new MeshStandardMaterial({ color: 0x050506, roughness: 1 }));
@@ -301,9 +303,8 @@ export function buildAuditorium({
   const sideFabricMat = m(
     new MeshPhysicalMaterial({ color: theme.trim, map: fabric.map, normalMap: fabric.normalMap, roughness: 0.9, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new Color(0x6a6870) }),
   );
-  const shellMat = m(new MeshPhysicalMaterial({ color: theme.trim, roughness: 0.48, clearcoat: 0.2, clearcoatRoughness: 0.6 }));
-  const leatherMat = m(new MeshPhysicalMaterial({ color: 0x121215, roughness: 0.62, clearcoat: 0.12, clearcoatRoughness: 0.7 }));
-  const chromeMat = m(new MeshStandardMaterial({ color: 0xb8b8be, metalness: 1, roughness: 0.38 }));
+  const leatherMat = m(new MeshStandardMaterial({ color: 0x121215, roughness: 0.8 })); // matte leather: no glare lines down the rows
+  const chromeMat = m(new MeshStandardMaterial({ color: 0x5a5b61, metalness: 1, roughness: 0.5 })); // brushed gunmetal
   const ledMat = m(new MeshBasicMaterial({ color: WARM_LED.clone().multiplyScalar(4) }));
   const stepMat = m(new MeshBasicMaterial({ color: new Color(1, 0.62, 0.3).multiplyScalar(3.2) }));
   const downMat = m(new MeshBasicMaterial({ color: new Color(1, 0.86, 0.68).multiplyScalar(4) }));
@@ -536,18 +537,24 @@ export function buildAuditorium({
   }
 
   // ---------------------------------------------------------------- Seats
-  // A premium cinema seat, built the way they are upholstered: three plump vertical rolls
-  // and a headrest roll on a padded back panel, a hard shell over the lower back, a deep
-  // seat cushion, fabric side panels, and black armrests with a chrome-ringed cup holder.
+  // A premium cinema seat, modelled like real upholstery: a stuffed back with three stitched
+  // channels and rounded shoulders, a separate headrest pillow, a deep seat cushion, curved
+  // upholstered side panels between seats, and black armrests with a chrome-ringed cup holder.
+  // Every seat's fabric is a touch lighter or darker than its neighbours, as real fabric is.
   // Instance colours on the upholstery drive idle / hover / selected.
   const N = SEATS.length;
-  const seatMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.56, 0.17, 0.52, 5, 0.075)), upholsteryMat, N));
-  const rollMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.185, 0.58, 0.12, 5, 0.058)), upholsteryMat, N * 3));
-  const headMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.52, 0.14, 0.13, 5, 0.06)), upholsteryMat, N));
-  const panelMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.62, 0.8, 0.09, 4, 0.04)), upholsteryMat, N));
-  const shellMesh = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.6, 0.44, 0.05, 3, 0.022)), shellMat, N));
+  const backGeo = g(pillow({ width: 0.58, height: 0.74, thickness: 0.2, channels: 3, channelDepth: 0.4, shoulders: 0.14, segX: 18, segY: 16 }));
+  const headGeo = g(pillow({ width: 0.46, height: 0.17, thickness: 0.13, fullness: 3, corners: 3, segX: 12, segY: 6 }));
+  const seatGeo = g(pillow({ width: 0.54, height: 0.5, thickness: 0.17, fullness: 5, segX: 12, segY: 12 }));
+  seatGeo.rotateX(-Math.PI / 2); // lies flat: thickness up, depth towards the screen
+  const seatMesh = inst(new InstancedMesh(seatGeo, upholsteryMat, N));
+  const backMesh = inst(new InstancedMesh(backGeo, upholsteryMat, N));
+  const headMesh = inst(new InstancedMesh(headGeo, upholsteryMat, N));
   const baseMesh = inst(new InstancedMesh(g(new BoxGeometry(0.42, 0.34, 0.36)), blackMat, N));
-  rollMesh.userData.perSeat = 3;
+
+  let vs = 11;
+  const vr = () => ((vs = (vs * 16807) % 2147483647) - 1) / 2147483646;
+  colors.idleEach = SEATS.map(() => colors.idle.clone().multiplyScalar(0.9 + vr() * 0.16));
 
   const armSpots: Matrix4[] = [];
   const blockEnds: { seat: Seat; side: number; m: Matrix4 }[] = [];
@@ -558,19 +565,13 @@ export function buildAuditorium({
   const tmp = new Matrix4();
   const recline = new Matrix4().makeRotationFromEuler(new Euler(0.17, 0, 0)); // backs lean away from the screen
   const seatTilt = new Matrix4().makeRotationFromEuler(new Euler(0.06, 0, 0)); // front edge slightly raised
-  const rollTurn = [new Matrix4().makeRotationY(-0.22), new Matrix4(), new Matrix4().makeRotationY(0.22)];
   SEATS.forEach((s, i) => {
     q.setFromAxisAngle(up, s.yaw);
     base.compose(new Vector3(s.x, s.y, s.z), q, one);
-    seatMesh.setMatrixAt(i, tmp.copy(base).multiply(mat4.makeTranslation(0, 0.44, -0.07)).multiply(seatTilt));
-    const backM = new Matrix4().copy(base).multiply(mat4.makeTranslation(0, 0.88, 0.26)).multiply(recline);
-    panelMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, 0.02, 0.04)));
-    shellMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, -0.2, 0.1)));
-    [-1, 0, 1].forEach((k, j) => {
-      // The side rolls sit a little forward and turn in, so the back wraps round you.
-      rollMesh.setMatrixAt(i * 3 + j, tmp.copy(backM).multiply(mat4.makeTranslation(k * 0.185, -0.04, -0.045 - Math.abs(k) * 0.025)).multiply(rollTurn[j]));
-    });
-    headMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, 0.33, -0.04)));
+    seatMesh.setMatrixAt(i, tmp.copy(base).multiply(mat4.makeTranslation(0, 0.44, -0.06)).multiply(seatTilt));
+    const backM = new Matrix4().copy(base).multiply(mat4.makeTranslation(0, 0.9, 0.24)).multiply(recline);
+    backMesh.setMatrixAt(i, backM);
+    headMesh.setMatrixAt(i, tmp.copy(backM).multiply(mat4.makeTranslation(0, 0.37, -0.06)));
     baseMesh.setMatrixAt(i, tmp.copy(base).multiply(mat4.makeTranslation(0, 0.17, 0)));
     armSpots.push(new Matrix4().copy(base).multiply(mat4.makeTranslation(0.335, 0, 0)));
     const prev = SEATS[i - 1];
@@ -580,25 +581,22 @@ export function buildAuditorium({
       blockEnds.push({ seat: s, side: -1, m: new Matrix4().copy(base) });
     }
     if (!next || next.rowIndex !== s.rowIndex || next.x - s.x > 0.9) blockEnds.push({ seat: s, side: 1, m: new Matrix4().copy(base) });
-    seatMesh.setColorAt(i, colors.idle);
-    panelMesh.setColorAt(i, colors.idle);
-    headMesh.setColorAt(i, colors.idle);
-    for (let j = 0; j < 3; j++) rollMesh.setColorAt(i * 3 + j, colors.idle);
+    for (const mesh of [seatMesh, backMesh, headMesh]) mesh.setColorAt(i, colors.idleEach[i]);
   });
 
   const A = armSpots.length;
-  const armPanel = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.075, 0.6, 0.56, 3, 0.03)), sideFabricMat, A));
+  const armPanel = inst(new InstancedMesh(g(sideStandard()), sideFabricMat, A));
   const armPad = inst(new InstancedMesh(g(new RoundedBoxGeometry(0.1, 0.05, 0.6, 4, 0.024)), leatherMat, A));
   const cupRing = inst(new InstancedMesh(g(new TorusGeometry(0.04, 0.006, 8, 28).rotateX(Math.PI / 2)), chromeMat, A));
   const cupWell = inst(new InstancedMesh(g(new CylinderGeometry(0.038, 0.034, 0.04, 20)), blackMat, A));
   armSpots.forEach((spot, i) => {
-    armPanel.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.32, 0.03)));
-    armPad.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.645, 0.01)));
-    cupRing.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.673, -0.23)));
-    cupWell.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.655, -0.23)));
+    armPanel.setMatrixAt(i, spot);
+    armPad.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.685, 0)));
+    cupRing.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.713, -0.23)));
+    cupWell.setMatrixAt(i, tmp.copy(spot).multiply(mat4.makeTranslation(0, 0.695, -0.23)));
   });
 
-  for (const mesh of [seatMesh, rollMesh, headMesh, panelMesh, shellMesh, baseMesh, armPanel, armPad, cupRing]) {
+  for (const mesh of [seatMesh, backMesh, headMesh, baseMesh, armPanel, armPad, cupRing]) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
@@ -649,7 +647,8 @@ export function buildAuditorium({
     hemi.intensity = 0.02 + 0.28 * house;
     scene.environmentIntensity = 0.03 + 0.29 * house;
     washes.forEach((w) => (w.intensity = 0.12 + 6.8 * house));
-    ledMat.color.copy(WARM_LED).multiplyScalar(0.25 + 3.95 * house);
+    // During the film the wall lines glow faintly in its colours, like ambient cinema lighting.
+    ledMat.color.copy(WARM_LED).lerp(film, 0.7 * show).multiplyScalar(0.4 + 3.8 * house);
     downMat.color.setRGB(1, 0.86, 0.68).multiplyScalar(0.05 + 4.5 * house);
     for (const sm of starMats) sm.color.copy(sm.userData.base as Color).multiplyScalar(0.55 + 0.45 * house);
     screenArea.color.copy(film);
@@ -667,7 +666,7 @@ export function buildAuditorium({
 
   return {
     scene,
-    upholstery: [seatMesh, rollMesh, headMesh, panelMesh],
+    upholstery: [seatMesh, backMesh, headMesh],
     colors,
     screen,
     setShow: (k) => {

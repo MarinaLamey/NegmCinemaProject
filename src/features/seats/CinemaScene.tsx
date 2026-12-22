@@ -215,7 +215,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
     let hovered = -1;
     const paint = () => {
       SEATS.forEach((s, i) => {
-        const c = s.id === selected ? colors.selected : i === hovered ? colors.hover : colors.idle;
+        const c = s.id === selected ? colors.selected : i === hovered ? colors.hover : colors.idleEach[i];
         upholstery.forEach((mesh) => {
           const k = perSeat(mesh);
           for (let j = 0; j < k; j++) mesh.setColorAt(i * k + j, c);
