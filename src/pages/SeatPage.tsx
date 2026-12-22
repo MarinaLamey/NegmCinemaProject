@@ -48,7 +48,8 @@ export function SeatPage() {
   const backdrop = m?.backdrop_path ? backdropSrc(m.backdrop_path) : null;
 
   return (
-    <div className={pageShell}>
+    <>
+      <div className={pageShell}>
       <title>{m ? `Pick a seat for ${m.title} · NegmCinema` : "Pick a seat · NegmCinema"}</title>
 
       <Link
@@ -66,11 +67,12 @@ export function SeatPage() {
           This is a model cinema for previewing the view; NegmCinema doesn't sell tickets.
         </p>
       </header>
+      </div>
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-        {/* 3D stage */}
+      {/* The cinema fills the whole width of the page, nearly a screen tall, as if you were sitting in it */}
+      <section aria-label="The cinema" className="relative">
         <div>
-          <div className="relative aspect-square overflow-hidden rounded-2xl bg-velvet-2 ring-1 ring-bulb/20 sm:aspect-[16/10]">
+          <div className="relative h-[min(86svh,64vw)] min-h-[460px] w-full overflow-hidden border-y border-bulb/15 bg-velvet-2 sm:min-h-[540px]">
             {webgl === false ? (
               <div className="grid size-full place-items-center p-6 text-center text-projector">
                 <p>This browser can't draw the 3D cinema. Use the seat map to see how each seat compares.</p>
@@ -88,16 +90,22 @@ export function SeatPage() {
               </div>
             )}
             {webgl === null ? <div className="skeleton absolute inset-0" aria-hidden="true" /> : null}
+            {/* Soft edges, so the room melts into the page */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-velvet/70 to-transparent" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-velvet/80 to-transparent" />
             {webgl ? (
-              <p className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-velvet/70 px-3 py-1.5 text-[13px] text-screen/85 backdrop-blur">
+              <p className="pointer-events-none absolute bottom-4 left-4 rounded-full bg-velvet/70 px-3 py-1.5 text-[13px] text-screen/85 backdrop-blur sm:bottom-6 sm:left-6 lg:left-10">
                 {mode === "seat" ? "Drag to look around" : "Tap a seat to sit there"}
               </p>
             ) : null}
           </div>
         </div>
 
-        {/* What you'd see */}
-        <aside aria-live="polite" className="rounded-2xl bg-velvet-2 p-6 ring-1 ring-screen/5">
+        {/* What you'd see: below the cinema on phones, floating over its corner on wide screens (1280px+) */}
+        <aside
+          aria-live="polite"
+          className="mx-4 mt-6 rounded-2xl bg-velvet-2 p-6 ring-1 ring-screen/10 sm:mx-6 lg:mx-10 xl:absolute xl:bottom-8 xl:right-8 xl:mx-0 xl:mt-0 xl:w-[340px] xl:bg-velvet/65 xl:p-5 xl:shadow-[0_30px_80px_-20px_rgb(0_0_0/0.8)] xl:backdrop-blur-xl"
+        >
           {seat && view ? (
             <>
               <h2 className="font-marquee text-4xl font-extrabold tracking-wide">
@@ -159,14 +167,16 @@ export function SeatPage() {
             </>
           )}
         </aside>
-      </div>
+      </section>
 
+      <div className={pageShell}>
       <section aria-labelledby="seat-map" className="mt-12">
         <h2 id="seat-map" className="mb-6 font-marquee text-3xl font-extrabold tracking-wide">
           Seat map
         </h2>
         <SeatMap selectedId={selectedId} onPick={pick} />
       </section>
-    </div>
+      </div>
+    </>
   );
 }
