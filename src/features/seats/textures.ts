@@ -39,66 +39,104 @@ function starPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numb
   ctx.fill();
 }
 
-/** Deep plum carpet with fibre noise and a woven pattern of small Negm stars. */
+/** Dark charcoal carpet with fibre noise and a faint woven pattern of small Negm stars. */
 export function carpetTexture() {
   const [c, ctx] = canvas(512);
   const rand = rng(7);
-  ctx.fillStyle = "#2a1320";
+  ctx.fillStyle = "#16141c";
   ctx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 26000; i++) {
     const v = rand();
-    ctx.fillStyle = v > 0.5 ? `rgba(255,190,210,${0.035 * rand()})` : `rgba(0,0,0,${0.18 * rand()})`;
+    ctx.fillStyle = v > 0.5 ? `rgba(200,210,255,${0.03 * rand()})` : `rgba(0,0,0,${0.2 * rand()})`;
     ctx.fillRect(rand() * 512, rand() * 512, 1 + rand() * 2, 1);
   }
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 4; col++) {
       const cx = col * 128 + (row % 2 ? 64 : 0) + 32;
       const cy = row * 128 + 64;
-      ctx.fillStyle = "rgba(242,193,78,0.16)";
-      starPath(ctx, cx, cy, 14);
-      ctx.fillStyle = "rgba(120,40,70,0.35)";
-      starPath(ctx, cx, cy, 6);
+      ctx.fillStyle = "rgba(242,193,78,0.07)";
+      starPath(ctx, cx, cy, 12);
     }
   }
   return finish(c, 6, 8);
 }
 
-/** Fabric-wrapped acoustic wall panels: tall panels, dark grooves, woven texture. */
+/** Dark acoustic wall: tall fabric panels split by deep grooves, with a woven grain. */
 export function wallTexture() {
   const [c, ctx] = canvas(512);
   const rand = rng(11);
-  ctx.fillStyle = "#26121c";
+  ctx.fillStyle = "#11131c";
   ctx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 18000; i++) {
-    ctx.fillStyle = rand() > 0.5 ? `rgba(255,220,230,${0.03 * rand()})` : `rgba(0,0,0,${0.15 * rand()})`;
+    ctx.fillStyle = rand() > 0.5 ? `rgba(190,200,255,${0.025 * rand()})` : `rgba(0,0,0,${0.18 * rand()})`;
     ctx.fillRect(rand() * 512, rand() * 512, 2, 1);
   }
-  for (let x = 0; x <= 512; x += 128) {
-    const g = ctx.createLinearGradient(x - 10, 0, x + 10, 0);
+  for (let x = 0; x <= 512; x += 64) {
+    const g = ctx.createLinearGradient(x - 6, 0, x + 6, 0);
     g.addColorStop(0, "rgba(0,0,0,0)");
-    g.addColorStop(0.45, "rgba(0,0,0,0.55)");
-    g.addColorStop(0.55, "rgba(0,0,0,0.55)");
+    g.addColorStop(0.5, "rgba(0,0,0,0.6)");
     g.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = g;
-    ctx.fillRect(x - 10, 0, 20, 512);
+    ctx.fillRect(x - 6, 0, 12, 512);
   }
-  // A faint horizontal seam at panel height.
-  ctx.fillStyle = "rgba(0,0,0,0.4)";
-  ctx.fillRect(0, 255, 512, 3);
   return finish(c, 8, 2);
 }
 
-/** Velvet nap for seats and curtains: soft vertical streaks. */
+/**
+ * Velvet for the seats: a fine, even speckle of lighter and darker fibres,
+ * like crushed cinema velvet seen up close. White-based, so instance colours tint it.
+ */
 export function velvetTexture() {
-  const [c, ctx] = canvas(256);
+  const [c, ctx] = canvas(512);
   const rand = rng(3);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 9000; i++) {
-    ctx.fillStyle = `rgba(0,0,0,${0.06 * rand()})`;
-    ctx.fillRect(rand() * 256, rand() * 256, 1, 2 + rand() * 6);
+  ctx.fillStyle = "#e9e9e9";
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 60000; i++) {
+    const v = rand();
+    ctx.fillStyle = v > 0.55 ? `rgba(255,255,255,${0.5 * rand()})` : `rgba(0,0,0,${0.22 * rand()})`;
+    const size = 1 + rand() * 1.6;
+    ctx.fillRect(rand() * 512, rand() * 512, size, size);
   }
   return finish(c, 1, 1);
+}
+
+/**
+ * The screen curtain, lit from below like the curtain in a modern cinema before the show:
+ * one pleat across (light ridge, dark valley; the geometry repeats it once per pleat),
+ * glowing pink-red at the hem and fading to deep crimson towards the top.
+ */
+export function curtainTexture() {
+  const W = 64;
+  const H = 512;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d")!;
+  const rand = rng(19);
+  // Height: bright hem at the bottom of the canvas (texture v = 0), dark at the top.
+  const v = ctx.createLinearGradient(0, H, 0, 0);
+  v.addColorStop(0, "#ff7a8c");
+  v.addColorStop(0.08, "#f03a55");
+  v.addColorStop(0.35, "#b8122c");
+  v.addColorStop(0.75, "#5a0716");
+  v.addColorStop(1, "#22030a");
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, W, H);
+  // Across: the pleat. Light catches the ridge, the valley falls into shadow.
+  for (let x = 0; x < W; x++) {
+    const ridge = 0.5 + 0.5 * Math.cos((x / W) * Math.PI * 2);
+    ctx.fillStyle = ridge > 0.5 ? `rgba(255,170,185,${(ridge - 0.5) * 0.38})` : `rgba(0,0,0,${(0.5 - ridge) * 1.1})`;
+    ctx.fillRect(x, 0, 1, H);
+  }
+  // Fine vertical threads.
+  for (let i = 0; i < 2500; i++) {
+    ctx.fillStyle = `rgba(0,0,0,${0.12 * rand()})`;
+    ctx.fillRect(rand() * W, rand() * H, 1, 4 + rand() * 20);
+  }
+  const t = new CanvasTexture(c);
+  t.wrapS = RepeatWrapping;
+  t.colorSpace = SRGBColorSpace;
+  return t;
 }
 
 /** A soft round glow, for the light that lamps throw onto the walls. */

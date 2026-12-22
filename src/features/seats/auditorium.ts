@@ -1,34 +1,42 @@
 /**
- * A model auditorium, in metres. The screen hangs at z = 0 facing +z;
- * rows climb away from it like stadium seating and curve gently towards it.
+ * A model auditorium, in metres, laid out like a modern premium cinema: a wide
+ * scope screen (2.39:1) that bows gently towards you and fills the front wall,
+ * and twelve long rows of plush seats climbing away from it.
+ * The screen's middle is at z = 0, facing +z; its edges curve forwards.
  * Pure data and maths: the 3D scene and the 2D seat map both read from here.
  */
 
-export const SCREEN = { width: 11, height: 11 * (9 / 16), bottom: 1.6 } as const;
+export const SCREEN = { width: 13, height: 13 / 2.39, bottom: 1.5 } as const;
+/** Radius of the screen's curve: the edges come about 1.2 m towards the seats. */
+export const SCREEN_RADIUS = 18;
 export const SCREEN_CENTER_Y = SCREEN.bottom + SCREEN.height / 2;
 
-const ROW_LETTERS = "ABCDEFGHIJ";
-/** Seats per block (left aisle block, centre, right aisle block), front row first. */
+const ROW_LETTERS = "ABCDEFGHIJKL";
+/** Seats per block (left of the aisle, centre, right of the aisle), front row first. */
 const ROW_BLOCKS: [number, number, number][] = [
-  [2, 8, 2],
-  [3, 8, 3],
-  [4, 8, 4],
-  [4, 8, 4],
-  [4, 8, 4],
-  [4, 8, 4],
-  [4, 8, 4],
-  [4, 8, 4],
-  [4, 8, 4],
-  [4, 8, 4],
+  [2, 10, 2],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
+  [3, 12, 3],
 ];
+const MAX_SIDE = 3;
+const MAX_CENTRE = 12;
 
-const FIRST_ROW_Z = 7.5;
+const FIRST_ROW_Z = 7;
 const ROW_DEPTH = 1.2;
-const ROW_RISE = 0.36;
-const SEAT_PITCH = 0.62;
-const AISLE = 1.1;
-const CURVE_RADIUS = 36;
-export const EYE_HEIGHT = 1.15;
+const ROW_RISE = 0.32;
+const SEAT_PITCH = 0.66;
+const AISLE = 0.95;
+const CURVE_RADIUS = 30;
+export const EYE_HEIGHT = 1.2;
 
 export type Seat = {
   id: string; // "F8"
@@ -64,13 +72,12 @@ function buildRows(): Row[] {
       }
       if (b < 2) x += AISLE;
     });
-    // Columns on a 20-wide grid (4 + aisle + 8 + aisle + 4 + padding for narrower rows).
-    const pad = (4 - blocks[0]);
+    // Columns on the seat map's grid: side block, aisle, centre block, aisle, side block.
+    // Shorter blocks hug the aisle (sides) or sit in the middle (centre).
+    const starts = [MAX_SIDE - blocks[0], MAX_SIDE + 1 + Math.floor((MAX_CENTRE - blocks[1]) / 2), MAX_SIDE + 1 + MAX_CENTRE + 1];
     const columns: number[] = [];
-    let col = pad;
     blocks.forEach((count, b) => {
-      for (let i = 0; i < count; i++) columns.push(col++);
-      if (b < 2) col++;
+      for (let i = 0; i < count; i++) columns.push(starts[b] + i);
     });
     const seats = xs.map((sx, i) => {
       const z = rowZ - (sx * sx) / (2 * CURVE_RADIUS);
@@ -93,10 +100,10 @@ function buildRows(): Row[] {
 export const ROWS = buildRows();
 export const SEATS = ROWS.flatMap((r) => r.seats);
 export const SEAT_BY_ID = new Map(SEATS.map((s) => [s.id, s]));
-export const GRID_COLUMNS = 18; // 4 + 1 + 8 + 1 + 4
+export const GRID_COLUMNS = MAX_SIDE + 1 + MAX_CENTRE + 1 + MAX_SIDE;
 
 /** The middle of the room: a good default to suggest. */
-export const DEFAULT_SEAT_ID = "F8";
+export const DEFAULT_SEAT_ID = "G9";
 
 export const eyePosition = (s: Seat) => ({ x: s.x, y: s.y + EYE_HEIGHT, z: s.z });
 

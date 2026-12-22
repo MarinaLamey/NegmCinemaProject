@@ -37,7 +37,7 @@ export const SeatMap = memo(function SeatMap({ selectedId, onPick }: { selectedI
                     title={`${s.row}${s.number}`}
                     style={{ gridColumnStart: s.column + 1 }}
                     className={`aspect-square rounded-t-[40%] rounded-b-sm transition-colors ${
-                      on ? "bg-bulb shadow-[0_0_10px_var(--color-bulb)]" : "bg-[#7a2238] hover:bg-[#a63a57]"
+                      on ? "bg-bulb shadow-[0_0_10px_var(--color-bulb)]" : "bg-[#a8121e] hover:bg-[#d8404d]"
                     }`}
                   />
                 );

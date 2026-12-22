@@ -19,8 +19,8 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { FilmPass } from "three/examples/jsm/postprocessing/FilmPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { SCREEN_CENTER_Y, SEATS, eyePosition } from "./auditorium";
-import { BACK_WALL_Z, buildAuditorium, SEAT_COLORS } from "./buildAuditorium";
+import { ROWS, SCREEN, SCREEN_CENTER_Y, SEATS, eyePosition } from "./auditorium";
+import { BACK_WALL_Z, buildAuditorium, CURTAIN_LIGHT, SEAT_COLORS } from "./buildAuditorium";
 import { averageColor } from "./textures";
 
 export type ViewMode = "overview" | "seat";
@@ -59,6 +59,8 @@ const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2
 /**
  * The 3D auditorium. Rendering pipeline: scene (soft shadows, area light from the screen)
  * → bloom for every light source → vignette → fine film grain → tone mapping.
+ * The curtain is closed and lit pink-red until the film's picture has loaded, then it
+ * draws back and the room takes on the film's colour.
  * Frames are drawn only when something changes, so an idle view costs nothing.
  */
 export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPick, onReady }: Props) {
@@ -92,14 +94,14 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
     el.appendChild(renderer.domElement);
 
     const room = buildAuditorium({ maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), lowPower });
-    const { scene, upholstery, screenMaterial, screenLights, seatGlow } = room;
+    const { scene, upholstery, screenMaterial, screenLights, seatGlow, setCurtain } = room;
     const camera = new PerspectiveCamera(45, 1, 0.1, 200);
 
     // ---- Post-processing, in HDR with 4x multisampling.
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: lowPower ? 2 : 4 });
     const composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    // Only true light sources (bulbs, lamps, stars, step lights) are brighter than 1, so only they glow.
+    // Only true light sources (downlights, the curtain's uplights, exit signs) are brighter than 1, so only they glow.
     const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.7, 0.5, 1.0);
     composer.addPass(bloom);
     composer.addPass(new ShaderPass(Vignette));
@@ -122,18 +124,23 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
     let mode: ViewMode = latest.current.mode;
 
     const aspect = () => el.clientWidth / Math.max(1, el.clientHeight);
+    /** Vertical field of view that shows `across` degrees side to side, within limits. */
+    const fovFor = (across: number, min: number, max: number) =>
+      Math.min(max, Math.max(min, (2 * Math.atan(Math.tan((across * Math.PI) / 360) / aspect()) * 180) / Math.PI));
+    const backRow = ROWS[ROWS.length - 1];
     const goalFor = (m: ViewMode): [Vector3, Vector3, number] => {
       const seat = selected ? SEATS.find((s) => s.id === selected) : null;
       if (m === "seat" && seat) {
         const eye = eyePosition(seat);
         // About 80° across, like a comfortable human field of view; taller on narrow screens.
-        const vfov = Math.min(78, Math.max(42, (2 * Math.atan(Math.tan((80 * Math.PI) / 360) / aspect()) * 180) / Math.PI));
-        return [new Vector3(eye.x, eye.y, eye.z), new Vector3(0, SCREEN_CENTER_Y, 0), vfov];
+        return [new Vector3(eye.x, eye.y, eye.z), new Vector3(0, SCREEN_CENTER_Y, 0), fovFor(80, 42, 78)];
       }
-      // Narrow stages (phones) sit closer and wider so the seats stay big enough to tap.
-      // From up by the projection booth, inside the room.
-      if (aspect() < 1.3) return [new Vector3(0, 9.6, BACK_WALL_Z - 0.6), new Vector3(0, 1.6, 9.5), 68];
-      return [new Vector3(0, 9.2, BACK_WALL_Z - 0.6), new Vector3(0, 2.6, 8), 52];
+      // Standing behind the back row, looking over the seats to the screen.
+      // Narrow stages (phones) step up a little so more rows show and stay tappable.
+      if (aspect() < 1.3) {
+        return [new Vector3(0, backRow.floorY + 3.2, BACK_WALL_Z - 2.6), new Vector3(0, 1.9, 7), fovFor(70, 50, 64)];
+      }
+      return [new Vector3(0, backRow.floorY + 2.5, BACK_WALL_Z - 0.7), new Vector3(0, SCREEN_CENTER_Y - 1.4, 0), fovFor(72, 38, 60)];
     };
 
     const moveCamera = (m: ViewMode, instant: boolean) => {
@@ -143,7 +150,9 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
       look.yaw = 0;
       look.pitch = 0;
       const to = goalFor(m);
-      if (instant || latest.current.reducedMotion) {
+      // Already there (e.g. the same view asked for twice): no flight, so the camera doesn't bob.
+      const there = camPos.distanceTo(to[0]) < 0.01 && camTarget.distanceTo(to[1]) < 0.01;
+      if (instant || there || latest.current.reducedMotion) {
         camPos.copy(to[0]);
         camTarget.copy(to[1]);
         camFov = to[2];
@@ -260,6 +269,26 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
     const ro = new ResizeObserver(resize);
     ro.observe(el);
 
+    // ---- The curtain, and the light in the room: pink-red while it's closed, the film's colour once open
+    const filmLight = new Color(0xfff1dd);
+    let curtain = 0;
+    let curtainTween: { start: number; duration: number } | null = null;
+    const applyCurtain = (k: number) => {
+      curtain = k;
+      setCurtain(k);
+      screenLights.area.color.copy(CURTAIN_LIGHT).lerp(filmLight, k);
+      screenLights.spot.color.copy(screenLights.area.color);
+      screenLights.area.intensity = 2.2 + 2.3 * k;
+      screenLights.spot.intensity = 90 + 150 * k;
+    };
+    applyCurtain(0);
+    const openCurtain = () => {
+      if (curtain >= 1 || curtainTween) return;
+      if (latest.current.reducedMotion) applyCurtain(1);
+      else curtainTween = { start: performance.now() + 500, duration: 3200 };
+      invalidate();
+    };
+
     // ---- The picture on the screen, and the light it throws on the room
     const loader = new TextureLoader();
     loader.setCrossOrigin("anonymous");
@@ -272,14 +301,19 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
         if (url !== currentUrl) return tex.dispose();
         tex.colorSpace = SRGBColorSpace;
         tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); // stays sharp from side seats
+        // The screen is wide scope (2.39:1); crop the 16:9 picture to fill it, keeping a little more of the top.
+        const img = tex.image as { width: number; height: number };
+        const fill = Math.min(1, img.width / img.height / (SCREEN.width / SCREEN.height));
+        tex.repeat.set(1, fill);
+        tex.offset.set(0, (1 - fill) * 0.6);
         screenMaterial.map?.dispose();
         screenMaterial.map = tex;
-        screenMaterial.color.setScalar(1.0);
+        screenMaterial.color.setScalar(1.35); // the screen is the brightest thing in the room
         screenMaterial.needsUpdate = true;
         // The room takes on the colour of the film.
-        const tint = averageColor(tex.image as CanvasImageSource).lerp(new Color(0xfff4e6), 0.45);
-        screenLights.area.color.copy(tint);
-        screenLights.spot.color.copy(tint);
+        filmLight.copy(averageColor(tex.image as CanvasImageSource).lerp(new Color(0xfff4e6), 0.45));
+        applyCurtain(curtain);
+        openCurtain();
         invalidate();
       });
     };
@@ -297,6 +331,12 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
         camTarget.lerpVectors(tween.from[1], tween.to[1], k);
         camFov = tween.from[2] + (tween.to[2] - tween.from[2]) * k;
         if (t >= 1) tween = null;
+        dirty = true;
+      }
+      if (curtainTween) {
+        const t = Math.max(0, Math.min(1, (now - curtainTween.start) / curtainTween.duration));
+        applyCurtain(easeInOutCubic(t));
+        if (t >= 1) curtainTween = null;
         dirty = true;
       }
       if (!dirty) return;
