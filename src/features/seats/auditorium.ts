@@ -6,7 +6,7 @@
  * Pure data and maths: the 3D scene and the 2D seat map both read from here.
  */
 
-export const SCREEN = { width: 14.2, height: 14.2 / 2.39, bottom: 1.4 } as const;
+export const SCREEN = { width: 14.2, height: 14.2 / 2.39, bottom: 1.15 } as const;
 /** Radius of the screen's curve: the edges come about 1.2 m towards the seats. */
 export const SCREEN_RADIUS = 18;
 export const SCREEN_CENTER_Y = SCREEN.bottom + SCREEN.height / 2;
@@ -30,7 +30,7 @@ const ROW_BLOCKS: [number, number, number][] = [
 const MAX_SIDE = 3;
 const MAX_CENTRE = 12;
 
-const FIRST_ROW_Z = 7;
+const FIRST_ROW_Z = 6;
 const ROW_DEPTH = 1.2;
 const ROW_RISE = 0.32;
 const SEAT_PITCH = 0.66;

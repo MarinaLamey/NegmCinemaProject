@@ -101,6 +101,9 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
     renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap; // softened per light with shadow.radius
+    // Nothing that casts a shadow ever moves, so shadows are drawn once (and while the lights change), not every frame.
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     Object.assign(renderer.domElement.style, { display: "block", width: "100%", height: "100%", touchAction: "none" });
     el.appendChild(renderer.domElement);
 
@@ -124,6 +127,9 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
     // It is what makes the room read as real rather than rendered; skipped on low-power devices.
     if (!lowPower) {
       const gtao = new GTAOPass(scene, camera, 1, 1);
+      // Worked out at half resolution (a quarter of the cost); the denoise pass smooths it back up.
+      const fullSize = gtao.setSize.bind(gtao);
+      gtao.setSize = (w: number, h: number) => fullSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
       gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.25, samples: 12 });
       gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 10 });
       composer.addPass(gtao);
@@ -161,12 +167,12 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
         // About 80° across, like a comfortable human field of view; taller on narrow screens.
         return [new Vector3(eye.x, eye.y, eye.z), new Vector3(0, SCREEN_CENTER_Y, 0), fovFor(80, 42, 78)];
       }
-      // Standing behind the back row, looking over the seats to the screen.
-      // Narrow stages (phones) step up a little so more rows show and stay tappable.
+      // From high at the back, by the projection booth, with a long lens: the screen fills the
+      // whole width and the rows of seats step down below it in the dark. Phones see more rows.
       if (aspect() < 1.3) {
-        return [new Vector3(0, backRow.floorY + 3.2, BACK_WALL_Z - 2.6), new Vector3(0, 1.9, 7), fovFor(70, 50, 64)];
+        return [new Vector3(0.5, backRow.floorY + 3.4, BACK_WALL_Z - 1.2), new Vector3(0, 1.6, 6), fovFor(33, 30, 70)];
       }
-      return [new Vector3(0, backRow.floorY + 2.5, BACK_WALL_Z - 0.7), new Vector3(0, SCREEN_CENTER_Y - 1.4, 0), fovFor(72, 38, 60)];
+      return [new Vector3(0.9, backRow.floorY + 3.1, BACK_WALL_Z - 1.2), new Vector3(0, 2.15, 0), fovFor(32, 14, 60)];
     };
 
     const moveCamera = (m: ViewMode, instant: boolean) => {
@@ -291,6 +297,13 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
+    // The film only plays while the cinema is on screen and the tab is open.
+    let onScreen = true;
+    const io = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      invalidate();
+    });
+    io.observe(el);
 
     // ---- The show: house lights dim, the film fades up, and its stills play in turn
     const loader = new TextureLoader();
@@ -305,6 +318,8 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
     let fade: { start: number } | null = null;
     let nextReady = false;
     let cycleTimer = 0;
+    // When each slot's still came on screen, for its slow push-in.
+    const shownAt: [number, number] = [0, 0];
     const filmLight = new Color();
 
     const applyFilmLight = (k: number) => {
@@ -339,6 +354,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
           return;
         }
         fade = { start: performance.now() };
+        shownAt[front === 0 ? 1 : 0] = fade.start;
         invalidate();
       }, STILL_SECONDS * 1000);
     };
@@ -354,6 +370,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
       nextIndex = 1;
       if (!urls.length) return;
       loadInto(0, urls[0], () => {
+        shownAt[0] = performance.now();
         applyFilmLight(0);
         if (latest.current.reducedMotion) {
           show = 1;
@@ -368,6 +385,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
 
     // ---- Loop
     let raf = 0;
+    let frameCount = 0;
     const frameLoop = (now: number) => {
       raf = requestAnimationFrame(frameLoop);
       if (tween) {
@@ -385,6 +403,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
         const t = Math.max(0, Math.min(1, (now - showTween.start) / showTween.duration));
         show = easeInOutCubic(t);
         room.setShow(show);
+        renderer.shadowMap.needsUpdate = true;
         if (t >= 1) showTween = null;
         dirty = true;
       }
@@ -399,6 +418,19 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
           nextIndex++;
           scheduleNext();
         }
+        dirty = true;
+      }
+      const playing = show > 0 && onScreen && !document.hidden && !latest.current.reducedMotion;
+      if (playing && !dirty) {
+        // The film's slow motion (push-in, flicker, dust) needs only 30 frames a second
+        // (20 on low-power devices); camera moves and hovering still draw at full rate.
+        if (++frameCount % (lowPower ? 3 : 2)) return;
+      }
+      if (playing) {
+        const shot = STILL_SECONDS * 1000 + CROSSFADE_MS * 2;
+        for (const slot of [0, 1] as const) screen.setZoom(slot, 1 + 0.07 * Math.min(1, Math.max(0, (now - shownAt[slot]) / shot)));
+        const pixelsPerMetre = renderer.domElement.height / 2 / Math.tan((camera.fov * Math.PI) / 360);
+        room.update(now / 1000, pixelsPerMetre);
         dirty = true;
       }
       if (!dirty) return;
@@ -422,7 +454,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
     // seats to the back of the room while the house lights go down.
     if (latest.current.mode === "overview" && !latest.current.reducedMotion) {
       tween = {
-        from: [new Vector3(0, 7.2, 6.5), new Vector3(0, SCREEN_CENTER_Y - 0.4, 0), camFov + 8],
+        from: [new Vector3(0, 6.6, 7), new Vector3(0, SCREEN_CENTER_Y - 0.4, 0), camFov + 26],
         to: [camPos.clone(), camTarget.clone(), camFov],
         start: performance.now() + 250,
         duration: 5200,
@@ -440,6 +472,7 @@ export function CinemaScene({ stills, theme, selectedId, mode, reducedMotion, on
       window.clearTimeout(cycleTimer);
       generation++;
       ro.disconnect();
+      io.disconnect();
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);

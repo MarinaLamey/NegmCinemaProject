@@ -39,7 +39,8 @@ import { ROWS, SCREEN, SCREEN_CENTER_Y, SCREEN_RADIUS, SEATS, type Seat } from "
 import { carpetMaps, upholsteryMaps, woodMaps } from "./textures";
 
 export const ROOM_HALF_WIDTH = 7.6;
-export const BACK_WALL_Z = ROWS[ROWS.length - 1].z + 2.8;
+// A cross-aisle walkway behind the last row, as in real cinemas (and room for the overview camera).
+export const BACK_WALL_Z = ROWS[ROWS.length - 1].z + 6.5;
 export const CEILING_Y = 8.5;
 const PANEL_TOP = 7.1;
 
@@ -62,7 +63,7 @@ type Theme = {
 
 export const THEMES: Record<ThemeName, Theme> = {
   // Deep red seats, natural walnut, warm amber light.
-  red: { seat: 0x7d0c17, hover: 0xb8323f, selected: 0xd9a43a, sheen: 0xa8353f, trim: 0x1a1719, wood: 0xffffff, led: new Color(1, 0.58, 0.28), ceiling: 0x0b1020, stars: new Color(1, 0.9, 0.75) },
+  red: { seat: 0x7d0c17, hover: 0xb8323f, selected: 0xd9a43a, sheen: 0xa8353f, trim: 0x1a1719, wood: 0x8a8a8a, led: new Color(1, 0.58, 0.28), ceiling: 0x030408, stars: new Color(1, 0.9, 0.75) },
   // Midnight-blue seats, smoked oak, cool white light.
   blue: { seat: 0x15224a, hover: 0x2c4385, selected: 0xd9a43a, sheen: 0x5a78c0, trim: 0x15161b, wood: 0x8c8c94, led: new Color(0.72, 0.84, 1), ceiling: 0x060a18, stars: new Color(0.85, 0.9, 1) },
   // Charcoal seats, ebony wood, gold light.
@@ -78,6 +79,8 @@ export type ScreenSurface = {
   setStill: (slot: 0 | 1, tex: Texture) => void;
   /** 0 shows slot 0, 1 shows slot 1. */
   setMix: (k: number) => void;
+  /** How far each slot's picture has pushed in (1 = not at all), so a still feels like a moving shot. */
+  setZoom: (slot: 0 | 1, zoom: number) => void;
 };
 
 export type Auditorium = {
@@ -95,6 +98,8 @@ export type Auditorium = {
   setFilmLight: (c: Color) => void;
   /** A soft pool of light from the ceiling on the chosen seat (or none). */
   highlightSeat: (seat: Seat | null) => void;
+  /** Moves what moves while the film plays: dust in the beam and the flicker of the screen's light. */
+  update: (seconds: number, pixelsPerMetre: number) => void;
   dispose: () => void;
 };
 
@@ -148,15 +153,19 @@ function screenSurface(): ScreenSurface {
       cropB: { value: new Vector4(1, 1, 0, 0) },
       mixAB: { value: 0 },
       level: { value: 0 },
+      zoomA: { value: 1 },
+      zoomB: { value: 1 },
     },
     vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
       uniform sampler2D mapA; uniform sampler2D mapB; uniform vec4 cropA; uniform vec4 cropB;
-      uniform float mixAB; uniform float level; varying vec2 vUv;
+      uniform float mixAB; uniform float level; uniform float zoomA; uniform float zoomB; varying vec2 vUv;
       void main() {
-        vec3 a = texture2D(mapA, vUv * cropA.xy + cropA.zw).rgb;
-        vec3 b = texture2D(mapB, vUv * cropB.xy + cropB.zw).rgb;
-        vec3 film = mix(a, b, mixAB) * 1.25;
+        vec2 ua = (vUv - 0.5) / zoomA + 0.5;
+        vec2 ub = (vUv - 0.5) / zoomB + 0.5;
+        vec3 a = texture2D(mapA, ua * cropA.xy + cropA.zw).rgb;
+        vec3 b = texture2D(mapB, ub * cropB.xy + cropB.zw).rgb;
+        vec3 film = mix(a, b, mixAB) * 1.45;
         // A projection screen before the show: matte, faintly grey in the house lights.
         vec3 idle = vec3(0.035, 0.035, 0.04);
         gl_FragColor = vec4(mix(idle, film, level), 1.0);
@@ -178,6 +187,9 @@ function screenSurface(): ScreenSurface {
     },
     setMix: (k) => {
       material.uniforms.mixAB.value = k;
+    },
+    setZoom: (slot, zoom) => {
+      material.uniforms[slot === 0 ? "zoomA" : "zoomB"].value = zoom;
     },
   };
 }
@@ -403,13 +415,16 @@ export function buildAuditorium({
   const starCount = lowPower ? 900 : 1800;
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const starMats: PointsMaterial[] = [];
   for (const [size, share] of [[0.03, 0.8], [0.055, 0.2]] as const) {
     const pos: number[] = [];
     for (let i = 0; i < starCount * share; i++) pos.push((rand() * 2 - 1) * (ROOM_HALF_WIDTH - 0.3), CEILING_Y - 0.01, 1 + rand() * (BACK_WALL_Z - 1.5));
     const geo = g(new BufferGeometry());
     geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
-    const stars = new Points(geo, m(new PointsMaterial({ color: theme.stars.clone().multiplyScalar(size > 0.04 ? 3 : 1.8), size, sizeAttenuation: true, depthWrite: false })));
-    scene.add(stars);
+    const starMat = m(new PointsMaterial({ color: theme.stars.clone().multiplyScalar(size > 0.04 ? 3 : 1.8), size, sizeAttenuation: true, depthWrite: false }));
+    starMat.userData.base = starMat.color.clone();
+    starMats.push(starMat);
+    scene.add(new Points(geo, starMat));
   }
   const downlights = inst(new InstancedMesh(g(new CylinderGeometry(0.06, 0.06, 0.02, 16)), downMat, 12));
   let d = 0;
@@ -423,11 +438,13 @@ export function buildAuditorium({
   const front = new Mesh(g(bend(new PlaneGeometry(17, CEILING_Y, 64, 1), -0.06)), blackMat);
   front.position.y = CEILING_Y / 2;
   scene.add(front);
-  const stageTop = 0.9;
-  const stage = new Mesh(g(box(ROOM_HALF_WIDTH * 2, stageTop, 3.2, 0, stageTop / 2, 0.9)), blackMat);
+  const stageTop = 0.72;
+  // Unlit black: a lit floor right under the screen catches its glare at a glancing angle.
+  const stageMat = m(new MeshBasicMaterial({ color: 0x020202 }));
+  const stage = new Mesh(g(box(ROOM_HALF_WIDTH * 2, stageTop, 2.8, 0, stageTop / 2, 0.7)), stageMat);
   stage.receiveShadow = true;
   scene.add(stage);
-  const edge = new Mesh(g(box(ROOM_HALF_WIDTH * 2, 0.012, 0.02, 0, stageTop - 0.03, 2.51)), ledMat);
+  const edge = new Mesh(g(box(ROOM_HALF_WIDTH * 2, 0.012, 0.02, 0, stageTop - 0.03, 2.11)), ledMat);
   scene.add(edge);
 
   const screen = screenSurface();
@@ -456,6 +473,57 @@ export function buildAuditorium({
   beam.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), screenMid.clone().sub(lens).normalize()); // wide end at the screen
   beam.renderOrder = 2;
   scene.add(beam);
+
+  // Dust drifting through the projector's light: points scattered inside the beam, swaying
+  // slowly in the vertex shader, sparkling more near the lens where the light is brightest.
+  const dustCount = lowPower ? 350 : 900;
+  const dustPos: number[] = [];
+  const dustSeed: number[] = [];
+  let ds = 3;
+  const dr = () => ((ds = (ds * 16807) % 2147483647) - 1) / 2147483646;
+  for (let i = 0; i < dustCount; i++) {
+    const along = Math.pow(dr(), 0.7) * 0.85 + 0.05; // 0 at the lens, 1 at the screen
+    const centre = new Vector3().lerpVectors(lens, screenMid, along);
+    const halfW = (SCREEN.width / 2) * along * 0.9, halfH = (SCREEN.height / 2) * along * 0.9;
+    dustPos.push(centre.x + (dr() * 2 - 1) * halfW, centre.y + (dr() * 2 - 1) * halfH, centre.z);
+    dustSeed.push(dr() * 100, along);
+  }
+  const dustGeo = g(new BufferGeometry());
+  dustGeo.setAttribute("position", new Float32BufferAttribute(dustPos, 3));
+  dustGeo.setAttribute("seed", new Float32BufferAttribute(dustSeed, 2));
+  const dustMat = m(
+    new ShaderMaterial({
+      uniforms: { time: { value: 0 }, color: { value: new Color(1, 0.95, 0.88) }, strength: { value: 0 }, scale: { value: 1 } },
+      vertexShader: `
+        attribute vec2 seed; uniform float time; uniform float scale; varying float vGlow;
+        void main() {
+          vec3 p = position;
+          float t = time * 0.12 + seed.x;
+          p += vec3(sin(t * 1.3) * 0.35, sin(t * 0.9 + 1.7) * 0.25 - mod(time * 0.02 + seed.x, 1.0) * 0.4, cos(t * 1.1) * 0.35);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          // Sparkle: each mote catches the light now and then.
+          float twinkle = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(time * 2.0 + seed.x * 7.0), 6.0);
+          vGlow = twinkle * (1.15 - seed.y);
+          // scale = pixels per metre at 1 m; motes are about 1 cm across, never bigger than a few pixels.
+          gl_PointSize = clamp(scale * 0.008 / -mv.z, 1.0, 3.5);
+        }`,
+      fragmentShader: `
+        uniform vec3 color; uniform float strength; varying float vGlow;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          float a = smoothstep(0.5, 0.0, d);
+          gl_FragColor = vec4(color * strength * vGlow * a, 1.0);
+        }`,
+      transparent: true,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const dust = new Points(dustGeo, dustMat);
+  dust.frustumCulled = false;
+  dust.renderOrder = 3;
+  scene.add(dust);
 
   // ---------------------------------------------------------------- Exit signs
   const exitTex = t(exitSignTexture());
@@ -572,20 +640,27 @@ export function buildAuditorium({
   // ---------------------------------------------------------------- Show state
   const film = new Color(1, 0.95, 0.88);
   let show = 0;
+  // Before the show the house lights are up; during the film the room is very dark:
+  // the screen is the only real light, catching the edges of the seats, with just the amber
+  // step lights, a whisper of the LED lines and the stars left on.
+  let flicker = 1;
   const applyLights = () => {
     const house = 1 - show;
-    hemi.intensity = 0.14 + 0.16 * house;
-    scene.environmentIntensity = 0.12 + 0.2 * house;
-    washes.forEach((w) => (w.intensity = 2.6 + 4.4 * house));
-    ledMat.color.copy(WARM_LED).multiplyScalar(1.2 + 3 * house);
-    downMat.color.setRGB(1, 0.86, 0.68).multiplyScalar(1 + 3.5 * house);
+    hemi.intensity = 0.02 + 0.28 * house;
+    scene.environmentIntensity = 0.03 + 0.29 * house;
+    washes.forEach((w) => (w.intensity = 0.12 + 6.8 * house));
+    ledMat.color.copy(WARM_LED).multiplyScalar(0.25 + 3.95 * house);
+    downMat.color.setRGB(1, 0.86, 0.68).multiplyScalar(0.05 + 4.5 * house);
+    for (const sm of starMats) sm.color.copy(sm.userData.base as Color).multiplyScalar(0.55 + 0.45 * house);
     screenArea.color.copy(film);
     screenSpot.color.copy(film);
-    screenArea.intensity = 16 * show;
-    screenSpot.intensity = 900 * show;
+    screenArea.intensity = 22 * show * flicker;
+    screenSpot.intensity = 1100 * show * flicker;
     screen.material.uniforms.level.value = show;
     beamMat.uniforms.color.value.copy(film);
-    beamMat.uniforms.strength.value = 0.035 * show;
+    beamMat.uniforms.strength.value = 0.05 * show * flicker;
+    dustMat.uniforms.color.value.copy(film);
+    dustMat.uniforms.strength.value = 0.6 * show;
     windowMat.color.copy(film).multiplyScalar(0.3 + 2.2 * show);
   };
   applyLights();
@@ -601,6 +676,13 @@ export function buildAuditorium({
     },
     setFilmLight: (c) => {
       film.copy(c);
+      applyLights();
+    },
+    update: (seconds, pixelsPerMetre) => {
+      dustMat.uniforms.time.value = seconds;
+      dustMat.uniforms.scale.value = pixelsPerMetre;
+      // Projected light is never quite steady: a slow, uneven breathing as the picture changes.
+      flicker = 1 + 0.05 * Math.sin(seconds * 1.7) * Math.sin(seconds * 0.63 + 1) + 0.02 * Math.sin(seconds * 9.1);
       applyLights();
     },
     highlightSeat: (seat) => {

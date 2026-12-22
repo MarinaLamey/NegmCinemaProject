@@ -24,9 +24,6 @@ export function SeatPage() {
   const [search, setSearch] = useSearchParams();
   const reducedMotion = usePrefersReducedMotion();
 
-  // Colour scheme being compared: ?look=red | blue | black (temporary, while one is chosen).
-  const lookParam = search.get("look");
-  const look = lookParam === "blue" || lookParam === "black" ? lookParam : "red";
   const seatParam = search.get("seat");
   const selectedId = seatParam && SEAT_BY_ID.has(seatParam) ? seatParam : null;
   const [mode, setMode] = useState<ViewMode>(selectedId ? "seat" : "overview");
@@ -60,7 +57,8 @@ export function SeatPage() {
   const m = movie.data;
 
   return (
-    <>
+    // A darkened house: the whole page goes near-black around the cinema.
+    <div className="-mb-px bg-[#030204]">
       <div className={pageShell}>
       <title>{m ? `Pick a seat for ${m.title} · NegmCinema` : "Pick a seat · NegmCinema"}</title>
 
@@ -84,7 +82,7 @@ export function SeatPage() {
       {/* The cinema fills the whole width of the page, nearly a screen tall, as if you were sitting in it */}
       <section aria-label="The cinema" className="relative">
         <div>
-          <div className="relative h-[min(86svh,64vw)] min-h-[460px] w-full overflow-hidden border-y border-bulb/15 bg-velvet-2 sm:min-h-[540px]">
+          <div className="relative h-[min(86svh,64vw)] min-h-[460px] w-full overflow-hidden bg-black sm:min-h-[540px]">
             {webgl === false ? (
               <div className="grid size-full place-items-center p-6 text-center text-projector">
                 <p>This browser can't draw the 3D cinema. Use the seat map to see how each seat compares.</p>
@@ -93,7 +91,7 @@ export function SeatPage() {
               <div role="img" aria-label={seat ? `3D view of the screen from row ${seat.row}, seat ${seat.number}` : "3D view of the whole cinema"} className="size-full">
                 <CinemaScene
                   stills={stills}
-                  theme={look}
+                  theme="red"
                   selectedId={selectedId}
                   mode={mode}
                   reducedMotion={reducedMotion}
@@ -104,8 +102,8 @@ export function SeatPage() {
             )}
             {webgl === null ? <div className="skeleton absolute inset-0" aria-hidden="true" /> : null}
             {/* Soft edges, so the room melts into the page */}
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-velvet/70 to-transparent" />
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-velvet/80 to-transparent" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-[#030204] to-transparent" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#030204] to-transparent" />
             {webgl ? (
               <p className="pointer-events-none absolute bottom-4 left-4 rounded-full bg-velvet/70 px-3 py-1.5 text-[13px] text-screen/85 backdrop-blur sm:bottom-6 sm:left-6 lg:left-10">
                 {mode === "seat" ? "Drag to look around" : "Tap a seat to sit there"}
@@ -190,6 +188,6 @@ export function SeatPage() {
         <SeatMap selectedId={selectedId} onPick={pick} />
       </section>
       </div>
-    </>
+    </div>
   );
 }
