@@ -5,6 +5,7 @@ import type {
   ListName,
   Movie,
   MovieDetails,
+  MovieImages,
   Paged,
   Person,
   PersonCredits,
@@ -65,6 +66,11 @@ export const tmdbApi = createApi({
     getCredits: build.query<Credits, number>({
       query: (id) => ({ url: "", params: { path: `movie/${id}/credits` } }),
     }),
+    /** Stills from the film; `null` language means images without text on them. */
+    getImages: build.query<MovieImages, number>({
+      query: (id) => ({ url: "", params: { path: `movie/${id}/images`, include_image_language: "null" } }),
+      keepUnusedDataFor: 3600,
+    }),
     getVideos: build.query<Videos, number>({
       query: (id) => ({ url: "", params: { path: `movie/${id}/videos` } }),
     }),
@@ -91,6 +97,7 @@ export const {
   useSearchMoviesQuery,
   useGetMovieQuery,
   useGetCreditsQuery,
+  useGetImagesQuery,
   useGetVideosQuery,
   useGetRecommendationsQuery,
   useGetReviewsQuery,

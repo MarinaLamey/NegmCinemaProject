@@ -145,6 +145,9 @@ const IMG = "https://image.tmdb.org/t/p";
 export const posterSrcSet = (path: string) => `${IMG}/w185${path} 185w, ${IMG}/w342${path} 342w, ${IMG}/w500${path} 500w`;
 export const posterSrc = (path: string, size: "w185" | "w342" | "w500" = "w342") => `${IMG}/${size}${path}`;
 /** Capped at 1280px: the original files run to several MB and look the same under the dark overlays. */
+export type MovieImage = { file_path: string; width: number; height: number; vote_average: number; iso_639_1: string | null };
+export type MovieImages = { id: number; backdrops: MovieImage[] };
+
 export const backdropSrcSet = (path: string) => `${IMG}/w780${path} 780w, ${IMG}/w1280${path} 1280w`;
 export const backdropSrc = (path: string, size: "w780" | "w1280" = "w1280") => `${IMG}/${size}${path}`;
 export const profileSrc = (path: string, size: "w185" | "h632" = "w185") => `${IMG}/${size}${path}`;

@@ -1,15 +1,10 @@
-import { CanvasTexture, Color, RepeatWrapping, SRGBColorSpace, type Texture } from "three";
+import { CanvasTexture, Color, NoColorSpace, RepeatWrapping, SRGBColorSpace, type Texture } from "three";
 
 /**
- * Procedural textures, drawn once on small canvases: no image downloads,
- * and every surface still has real material detail.
+ * Procedural materials, drawn once on small canvases: no image downloads, and every
+ * surface still has real detail. Each material has a colour map and a normal map
+ * built from a height field, so fabric weave and carpet pile catch the light.
  */
-
-function canvas(size: number) {
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  return [c, c.getContext("2d")!] as const;
-}
 
 /** Seeded random, so the textures look the same on every visit. */
 function rng(seed: number) {
@@ -20,142 +15,149 @@ function rng(seed: number) {
   };
 }
 
-function finish(c: HTMLCanvasElement, repeatX = 1, repeatY = 1, srgb = true): Texture {
-  const t = new CanvasTexture(c);
-  t.wrapS = t.wrapT = RepeatWrapping;
-  t.repeat.set(repeatX, repeatY);
-  if (srgb) t.colorSpace = SRGBColorSpace;
-  return t;
-}
-
-function starPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
-  // The Negm four-point star.
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - r);
-  ctx.quadraticCurveTo(cx + r * 0.12, cy - r * 0.12, cx + r, cy);
-  ctx.quadraticCurveTo(cx + r * 0.12, cy + r * 0.12, cx, cy + r);
-  ctx.quadraticCurveTo(cx - r * 0.12, cy + r * 0.12, cx - r, cy);
-  ctx.quadraticCurveTo(cx - r * 0.12, cy - r * 0.12, cx, cy - r);
-  ctx.fill();
-}
-
-/** Dark charcoal carpet with fibre noise and a faint woven pattern of small Negm stars. */
-export function carpetTexture() {
-  const [c, ctx] = canvas(512);
-  const rand = rng(7);
-  ctx.fillStyle = "#16141c";
-  ctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 26000; i++) {
-    const v = rand();
-    ctx.fillStyle = v > 0.5 ? `rgba(200,210,255,${0.03 * rand()})` : `rgba(0,0,0,${0.2 * rand()})`;
-    ctx.fillRect(rand() * 512, rand() * 512, 1 + rand() * 2, 1);
-  }
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 4; col++) {
-      const cx = col * 128 + (row % 2 ? 64 : 0) + 32;
-      const cy = row * 128 + 64;
-      ctx.fillStyle = "rgba(242,193,78,0.07)";
-      starPath(ctx, cx, cy, 12);
+/** Tileable value noise on a size × size grid, `cells` cells across. */
+function valueNoise(size: number, cells: number, seed: number) {
+  const rand = rng(seed);
+  const grid = Array.from({ length: cells * cells }, rand);
+  const at = (x: number, y: number) => grid[((y + cells) % cells) * cells + ((x + cells) % cells)];
+  const out = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const gx = (x / size) * cells, gy = (y / size) * cells;
+      const x0 = Math.floor(gx), y0 = Math.floor(gy);
+      let fx = gx - x0, fy = gy - y0;
+      fx = fx * fx * (3 - 2 * fx);
+      fy = fy * fy * (3 - 2 * fy);
+      const a = at(x0, y0), b = at(x0 + 1, y0), c = at(x0, y0 + 1), d = at(x0 + 1, y0 + 1);
+      out[y * size + x] = a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
     }
   }
-  return finish(c, 6, 8);
+  return out;
 }
 
-/** Dark acoustic wall: tall fabric panels split by deep grooves, with a woven grain. */
-export function wallTexture() {
-  const [c, ctx] = canvas(512);
-  const rand = rng(11);
-  ctx.fillStyle = "#11131c";
-  ctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 18000; i++) {
-    ctx.fillStyle = rand() > 0.5 ? `rgba(190,200,255,${0.025 * rand()})` : `rgba(0,0,0,${0.18 * rand()})`;
-    ctx.fillRect(rand() * 512, rand() * 512, 2, 1);
+/** Sums octaves of value noise into a 0..1 field. */
+function fbm(size: number, baseCells: number, octaves: number, seed: number) {
+  const out = new Float32Array(size * size);
+  let amp = 0.5, total = 0;
+  for (let o = 0; o < octaves; o++) {
+    const n = valueNoise(size, baseCells << o, seed + o * 101);
+    for (let i = 0; i < out.length; i++) out[i] += n[i] * amp;
+    total += amp;
+    amp *= 0.5;
   }
-  for (let x = 0; x <= 512; x += 64) {
-    const g = ctx.createLinearGradient(x - 6, 0, x + 6, 0);
-    g.addColorStop(0, "rgba(0,0,0,0)");
-    g.addColorStop(0.5, "rgba(0,0,0,0.6)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - 6, 0, 12, 512);
-  }
-  return finish(c, 8, 2);
+  for (let i = 0; i < out.length; i++) out[i] /= total;
+  return out;
 }
 
-/**
- * Velvet for the seats: a fine, even speckle of lighter and darker fibres,
- * like crushed cinema velvet seen up close. White-based, so instance colours tint it.
- */
-export function velvetTexture() {
-  const [c, ctx] = canvas(512);
-  const rand = rng(3);
-  ctx.fillStyle = "#e9e9e9";
-  ctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 60000; i++) {
-    const v = rand();
-    ctx.fillStyle = v > 0.55 ? `rgba(255,255,255,${0.5 * rand()})` : `rgba(0,0,0,${0.22 * rand()})`;
-    const size = 1 + rand() * 1.6;
-    ctx.fillRect(rand() * 512, rand() * 512, size, size);
-  }
-  return finish(c, 1, 1);
+function toTexture(c: HTMLCanvasElement, srgb: boolean): Texture {
+  const t = new CanvasTexture(c);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
+  return t;
 }
 
-/**
- * The screen curtain, lit from below like the curtain in a modern cinema before the show:
- * one pleat across (light ridge, dark valley; the geometry repeats it once per pleat),
- * glowing pink-red at the hem and fading to deep crimson towards the top.
- */
-export function curtainTexture() {
-  const W = 64;
-  const H = 512;
+/** A colour map from a 0..1 field, shading between two colours. */
+function colourMap(size: number, field: Float32Array, dark: [number, number, number], light: [number, number, number]) {
   const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
+  c.width = c.height = size;
   const ctx = c.getContext("2d")!;
-  const rand = rng(19);
-  // Height: bright hem at the bottom of the canvas (texture v = 0), dark at the top.
-  const v = ctx.createLinearGradient(0, H, 0, 0);
-  v.addColorStop(0, "#ff7a8c");
-  v.addColorStop(0.08, "#f03a55");
-  v.addColorStop(0.35, "#b8122c");
-  v.addColorStop(0.75, "#5a0716");
-  v.addColorStop(1, "#22030a");
-  ctx.fillStyle = v;
-  ctx.fillRect(0, 0, W, H);
-  // Across: the pleat. Light catches the ridge, the valley falls into shadow.
-  for (let x = 0; x < W; x++) {
-    const ridge = 0.5 + 0.5 * Math.cos((x / W) * Math.PI * 2);
-    ctx.fillStyle = ridge > 0.5 ? `rgba(255,170,185,${(ridge - 0.5) * 0.38})` : `rgba(0,0,0,${(0.5 - ridge) * 1.1})`;
-    ctx.fillRect(x, 0, 1, H);
+  const img = ctx.createImageData(size, size);
+  for (let i = 0; i < field.length; i++) {
+    const f = field[i];
+    img.data[i * 4] = dark[0] + (light[0] - dark[0]) * f;
+    img.data[i * 4 + 1] = dark[1] + (light[1] - dark[1]) * f;
+    img.data[i * 4 + 2] = dark[2] + (light[2] - dark[2]) * f;
+    img.data[i * 4 + 3] = 255;
   }
-  // Fine vertical threads.
-  for (let i = 0; i < 2500; i++) {
-    ctx.fillStyle = `rgba(0,0,0,${0.12 * rand()})`;
-    ctx.fillRect(rand() * W, rand() * H, 1, 4 + rand() * 20);
-  }
-  const t = new CanvasTexture(c);
-  t.wrapS = RepeatWrapping;
-  t.colorSpace = SRGBColorSpace;
-  return t;
+  ctx.putImageData(img, 0, 0);
+  return toTexture(c, true);
 }
 
-/** A soft round glow, for the light that lamps throw onto the walls. */
-export function glowTexture() {
-  const [c, ctx] = canvas(256);
-  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-  g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.35, "rgba(255,255,255,0.35)");
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 256);
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  return t;
+/** A tangent-space normal map from a tileable height field. */
+function normalMap(size: number, height: Float32Array, strength: number) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d")!;
+  const img = ctx.createImageData(size, size);
+  const h = (x: number, y: number) => height[((y + size) % size) * size + ((x + size) % size)];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
+      const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+      const len = Math.hypot(dx, dy, 1);
+      const i = (y * size + x) * 4;
+      img.data[i] = (-dx / len) * 127.5 + 127.5;
+      img.data[i + 1] = (dy / len) * 127.5 + 127.5;
+      img.data[i + 2] = (1 / len) * 127.5 + 127.5;
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return toTexture(c, false);
+}
+
+export type Maps = { map: Texture; normalMap: Texture };
+
+/**
+ * Upholstery fabric: a fine plain weave with soft irregular fibres on top, the way
+ * cinema seat fabric looks up close. The colour map is near-white with gentle
+ * mottling, so each seat's instance colour sets the hue.
+ */
+export function upholsteryMaps(): Maps {
+  const size = 512;
+  const thread = 4; // pixels per thread
+  const fibres = fbm(size, 64, 3, 5);
+  const mottle = fbm(size, 4, 4, 9);
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / thread, v = y / thread;
+      const over = (Math.floor(u) + Math.floor(v)) & 1;
+      const weave = over ? Math.sin(Math.PI * (u % 1)) : Math.sin(Math.PI * (v % 1));
+      height[y * size + x] = weave * 0.55 + fibres[y * size + x] * 0.45;
+    }
+  }
+  const tone = new Float32Array(size * size);
+  for (let i = 0; i < tone.length; i++) tone[i] = 0.55 * mottle[i] + 0.45 * height[i];
+  return { map: colourMap(size, tone, [200, 200, 200], [255, 255, 255]), normalMap: normalMap(size, height, 2.2) };
+}
+
+/** Cut-pile carpet, dark charcoal, with soft tufts and a little colour variation. */
+export function carpetMaps(): Maps {
+  const size = 512;
+  const tufts = fbm(size, 96, 2, 21);
+  const drift = fbm(size, 6, 3, 23);
+  const height = new Float32Array(size * size);
+  const tone = new Float32Array(size * size);
+  for (let i = 0; i < height.length; i++) {
+    height[i] = tufts[i];
+    tone[i] = 0.6 * tufts[i] + 0.4 * drift[i];
+  }
+  return { map: colourMap(size, tone, [14, 14, 18], [44, 42, 50]), normalMap: normalMap(size, height, 3) };
+}
+
+/** Acoustic wall fabric: a coarser, slightly ribbed charcoal weave. */
+export function acousticMaps(): Maps {
+  const size = 256;
+  const grain = fbm(size, 64, 2, 31);
+  const height = new Float32Array(size * size);
+  const tone = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const rib = 0.5 + 0.5 * Math.sin((x / size) * Math.PI * 2 * 48);
+      height[i] = rib * 0.6 + grain[i] * 0.4;
+      tone[i] = grain[i] * 0.7 + rib * 0.3;
+    }
+  }
+  return { map: colourMap(size, tone, [22, 23, 28], [40, 41, 48]), normalMap: normalMap(size, height, 1.6) };
 }
 
 /** The average colour of an image, used to tint the light the screen throws on the room. */
 export function averageColor(image: CanvasImageSource): Color {
-  const [c, ctx] = canvas(16);
+  const c = document.createElement("canvas");
+  c.width = c.height = 16;
+  const ctx = c.getContext("2d")!;
   try {
     ctx.drawImage(image, 0, 0, 16, 16);
     const d = ctx.getImageData(0, 0, 16, 16).data;
@@ -168,7 +170,6 @@ export function averageColor(image: CanvasImageSource): Color {
       b += d[i + 2];
     }
     const n = d.length / 4;
-    void c;
     return new Color().setRGB(r / n / 255, g / n / 255, b / n / 255, SRGBColorSpace);
   } catch {
     return new Color(0xfff1dd);

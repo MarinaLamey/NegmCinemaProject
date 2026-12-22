@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { useGetMovieQuery } from "../features/movies/tmdbApi";
+import { useGetImagesQuery, useGetMovieQuery } from "../features/movies/tmdbApi";
 import { CinemaScene, type ViewMode } from "../features/seats/CinemaScene";
 import { SeatMap } from "../features/seats/SeatMap";
 import { DEFAULT_SEAT_ID, SEAT_BY_ID, viewingFrom } from "../features/seats/auditorium";
@@ -20,6 +20,7 @@ export function SeatPage() {
   const id = Number(params.id);
   const valid = Number.isInteger(id) && id > 0;
   const movie = useGetMovieQuery(id, { skip: !valid });
+  const images = useGetImagesQuery(id, { skip: !valid });
   const [search, setSearch] = useSearchParams();
   const reducedMotion = usePrefersReducedMotion();
 
@@ -38,6 +39,15 @@ export function SeatPage() {
     [search, setSearch],
   );
 
+  // What plays on the screen: the film's main image first, then its best-rated stills
+  // without text on them. The main image alone is enough to start; more join when they arrive.
+  const mainBackdrop = movie.data?.backdrop_path ?? null;
+  const stillPaths = images.data?.backdrops;
+  const stills = useMemo(() => {
+    const paths = [mainBackdrop, ...(stillPaths ?? []).filter((b) => b.width >= 1280).sort((a, b) => b.vote_average - a.vote_average).map((b) => b.file_path)];
+    return [...new Set(paths.filter((x): x is string => Boolean(x)))].slice(0, 7).map((x) => backdropSrc(x));
+  }, [mainBackdrop, stillPaths]);
+
   const seat = selectedId ? SEAT_BY_ID.get(selectedId)! : null;
   const view = useMemo(() => (seat ? viewingFrom(seat) : null), [seat]);
 
@@ -45,7 +55,6 @@ export function SeatPage() {
   if (movie.isError) return <ErrorState onRetry={movie.refetch} />;
 
   const m = movie.data;
-  const backdrop = m?.backdrop_path ? backdropSrc(m.backdrop_path) : null;
 
   return (
     <>
@@ -80,7 +89,7 @@ export function SeatPage() {
             ) : (
               <div role="img" aria-label={seat ? `3D view of the screen from row ${seat.row}, seat ${seat.number}` : "3D view of the whole cinema"} className="size-full">
                 <CinemaScene
-                  backdropUrl={backdrop}
+                  stills={stills}
                   selectedId={selectedId}
                   mode={mode}
                   reducedMotion={reducedMotion}

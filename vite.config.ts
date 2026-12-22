@@ -35,8 +35,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss(), tmdbApi()],
     preview: { headers: productionHeaders() },
-    // The 3D seat page bundles three.js (~830 kB, 250 kB gzipped). It loads only on that
+    // The 3D seat page bundles three.js and its effects (~910 kB, 275 kB gzipped). It loads only on that
     // route, so the default 500 kB warning is expected noise in deploy logs.
-    build: { chunkSizeWarningLimit: 900 },
+    build: { chunkSizeWarningLimit: 1000 },
   };
 });

@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import {
+  ACESFilmicToneMapping,
   Color,
   HalfFloatType,
-  NeutralToneMapping,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PerspectiveCamera,
+  PMREMGenerator,
   Raycaster,
   SRGBColorSpace,
   TextureLoader,
@@ -12,21 +13,25 @@ import {
   Vector3,
   WebGLRenderer,
   WebGLRenderTarget,
+  type Texture,
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { FilmPass } from "three/examples/jsm/postprocessing/FilmPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { ROWS, SCREEN, SCREEN_CENTER_Y, SEATS, eyePosition } from "./auditorium";
-import { BACK_WALL_Z, buildAuditorium, CURTAIN_LIGHT, SEAT_COLORS } from "./buildAuditorium";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { ROWS, SCREEN_CENTER_Y, SEATS, eyePosition } from "./auditorium";
+import { BACK_WALL_Z, buildAuditorium, SEAT_COLORS } from "./buildAuditorium";
 import { averageColor } from "./textures";
 
 export type ViewMode = "overview" | "seat";
 
 type Props = {
-  backdropUrl: string | null;
+  /** Stills from the film, best first. They play on the screen, crossfading. */
+  stills: string[];
   selectedId: string | null;
   mode: ViewMode;
   reducedMotion: boolean;
@@ -37,33 +42,37 @@ type Props = {
 type Api = {
   setSelected: (id: string | null) => void;
   setMode: (mode: ViewMode, instant?: boolean) => void;
-  setBackdrop: (url: string | null) => void;
+  setStills: (urls: string[]) => void;
 };
 
 /** Darkens the corners like a lens, multiplying (never washing out) the image. */
 const Vignette = {
-  uniforms: { tDiffuse: { value: null }, strength: { value: 0.55 } },
+  uniforms: { tDiffuse: { value: null }, strength: { value: 0.5 } },
   vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float strength; varying vec2 vUv;
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       vec2 d = vUv - 0.5;
-      float v = 1.0 - smoothstep(0.35, 0.95, length(d * vec2(1.15, 1.0))) * strength;
+      float v = 1.0 - smoothstep(0.38, 0.95, length(d * vec2(1.1, 1.0))) * strength;
       gl_FragColor = vec4(c.rgb * v, c.a);
     }`,
 };
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const STILL_SECONDS = 9;
+const CROSSFADE_MS = 2200;
 
 /**
- * The 3D auditorium. Rendering pipeline: scene (soft shadows, area light from the screen)
- * → bloom for every light source → vignette → fine film grain → tone mapping.
- * The curtain is closed and lit pink-red until the film's picture has loaded, then it
- * draws back and the room takes on the film's colour.
- * Frames are drawn only when something changes, so an idle view costs nothing.
+ * The 3D auditorium. Rendering pipeline: scene (soft shadows, area light from the screen,
+ * a soft studio reflection environment) → ambient occlusion → bloom for light sources →
+ * vignette → fine film grain → filmic tone mapping.
+ * Before the show the house lights are up; when the film's first still has loaded they dim,
+ * the film fades up on the screen, and stills from it crossfade as if it were playing,
+ * lighting the room in their colours.
+ * Frames are drawn only when something changes, so a still view costs nothing.
  */
-export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPick, onReady }: Props) {
+export function CinemaScene({ stills, selectedId, mode, reducedMotion, onPick, onReady }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<Api | null>(null);
   const latest = useRef({ onPick, onReady, reducedMotion, mode });
@@ -86,26 +95,40 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
     const lowPower = Math.min(window.innerWidth, window.innerHeight) < 700 || (navigator.hardwareConcurrency ?? 8) <= 4;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, lowPower ? 1.5 : 2));
     renderer.outputColorSpace = SRGBColorSpace;
-    renderer.toneMapping = NeutralToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMapping = ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = PCFSoftShadowMap;
+    renderer.shadowMap.type = PCFShadowMap; // softened per light with shadow.radius
     Object.assign(renderer.domElement.style, { display: "block", width: "100%", height: "100%", touchAction: "none" });
     el.appendChild(renderer.domElement);
 
-    const room = buildAuditorium({ maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), lowPower });
-    const { scene, upholstery, screenMaterial, screenLights, seatGlow, setCurtain } = room;
+    // A soft studio environment, so leather, chrome and fabric sheen have something to reflect.
+    const pmrem = new PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const environment = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    const room = buildAuditorium({ maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), lowPower, environment });
+    const { scene, upholstery, screen } = room;
     const camera = new PerspectiveCamera(45, 1, 0.1, 200);
 
-    // ---- Post-processing, in HDR with 4x multisampling.
+    // ---- Post-processing, in HDR with multisampling.
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: lowPower ? 2 : 4 });
     const composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    // Only true light sources (downlights, the curtain's uplights, exit signs) are brighter than 1, so only they glow.
-    const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.7, 0.5, 1.0);
-    composer.addPass(bloom);
+    // Ambient occlusion: the soft contact shadows where seats meet the floor and each other.
+    // It is what makes the room read as real rather than rendered; skipped on low-power devices.
+    if (!lowPower) {
+      const gtao = new GTAOPass(scene, camera, 1, 1);
+      gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.25, samples: 12 });
+      gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 10 });
+      composer.addPass(gtao);
+    }
+    // Only true light sources (LED strips, step lights, downlights, the booth) are brighter than 1, so only they glow.
+    composer.addPass(new UnrealBloomPass(new Vector2(1, 1), 0.45, 0.55, 0.9));
     composer.addPass(new ShaderPass(Vignette));
-    composer.addPass(new FilmPass(0.14, false));
+    composer.addPass(new FilmPass(0.07, false));
     composer.addPass(new OutputPass());
 
     // ---- Render on demand
@@ -145,8 +168,8 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
 
     const moveCamera = (m: ViewMode, instant: boolean) => {
       mode = m;
-      // The gold pool marks your seat from afar; from the seat itself it would light the row ahead.
-      seatGlow.visible = m === "overview";
+      // The pool of light marks your seat from afar; from the seat itself it would only light your lap.
+      room.highlightSeat(m === "overview" && selected ? SEATS.find((s) => s.id === selected) ?? null : null);
       look.yaw = 0;
       look.pitch = 0;
       const to = goalFor(m);
@@ -179,7 +202,7 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
       }
     };
 
-    // ---- Seat colours and the golden glow on the chosen seat
+    // ---- Seat colours
     let hovered = -1;
     const paint = () => {
       SEATS.forEach((s, i) => {
@@ -187,13 +210,7 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
         upholstery.forEach((mesh) => mesh.setColorAt(i, c));
       });
       upholstery.forEach((mesh) => (mesh.instanceColor!.needsUpdate = true));
-      const seat = selected ? SEATS.find((s) => s.id === selected) : null;
-      if (seat) {
-        seatGlow.position.set(seat.x, seat.y + 1.9, seat.z + 0.2);
-        seatGlow.intensity = 5;
-      } else {
-        seatGlow.intensity = 0;
-      }
+      room.highlightSeat(mode === "overview" && selected ? SEATS.find((s) => s.id === selected) ?? null : null);
       invalidate();
     };
 
@@ -269,52 +286,77 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
     const ro = new ResizeObserver(resize);
     ro.observe(el);
 
-    // ---- The curtain, and the light in the room: pink-red while it's closed, the film's colour once open
-    const filmLight = new Color(0xfff1dd);
-    let curtain = 0;
-    let curtainTween: { start: number; duration: number } | null = null;
-    const applyCurtain = (k: number) => {
-      curtain = k;
-      setCurtain(k);
-      screenLights.area.color.copy(CURTAIN_LIGHT).lerp(filmLight, k);
-      screenLights.spot.color.copy(screenLights.area.color);
-      screenLights.area.intensity = 2.2 + 2.3 * k;
-      screenLights.spot.intensity = 90 + 150 * k;
-    };
-    applyCurtain(0);
-    const openCurtain = () => {
-      if (curtain >= 1 || curtainTween) return;
-      if (latest.current.reducedMotion) applyCurtain(1);
-      else curtainTween = { start: performance.now() + 500, duration: 3200 };
-      invalidate();
-    };
-
-    // ---- The picture on the screen, and the light it throws on the room
+    // ---- The show: house lights dim, the film fades up, and its stills play in turn
     const loader = new TextureLoader();
     loader.setCrossOrigin("anonymous");
-    let currentUrl: string | null = null;
-    const setBackdrop = (url: string | null) => {
-      if (url === currentUrl) return;
-      currentUrl = url;
-      if (!url) return;
-      loader.load(url, (tex) => {
-        if (url !== currentUrl) return tex.dispose();
+    let urls: string[] = [];
+    let generation = 0;
+    let show = 0;
+    let showTween: { start: number; duration: number } | null = null;
+    const tints: [Color, Color] = [new Color(0xfff1dd), new Color(0xfff1dd)];
+    let front: 0 | 1 = 0; // the slot on screen
+    let nextIndex = 1;
+    let fade: { start: number } | null = null;
+    let nextReady = false;
+    let cycleTimer = 0;
+    const filmLight = new Color();
+
+    const applyFilmLight = (k: number) => {
+      // The room takes the film's colour, softened towards warm white.
+      filmLight.copy(tints[front]).lerp(tints[front === 0 ? 1 : 0], k).lerp(new Color(0xfff4e6), 0.4);
+      room.setFilmLight(filmLight);
+    };
+
+    const loadInto = (slot: 0 | 1, url: string, done: () => void) => {
+      const gen = generation;
+      loader.load(url, (tex: Texture) => {
+        if (gen !== generation) return tex.dispose();
         tex.colorSpace = SRGBColorSpace;
         tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); // stays sharp from side seats
-        // The screen is wide scope (2.39:1); crop the 16:9 picture to fill it, keeping a little more of the top.
-        const img = tex.image as { width: number; height: number };
-        const fill = Math.min(1, img.width / img.height / (SCREEN.width / SCREEN.height));
-        tex.repeat.set(1, fill);
-        tex.offset.set(0, (1 - fill) * 0.6);
-        screenMaterial.map?.dispose();
-        screenMaterial.map = tex;
-        screenMaterial.color.setScalar(1.35); // the screen is the brightest thing in the room
-        screenMaterial.needsUpdate = true;
-        // The room takes on the colour of the film.
-        filmLight.copy(averageColor(tex.image as CanvasImageSource).lerp(new Color(0xfff4e6), 0.45));
-        applyCurtain(curtain);
-        openCurtain();
+        screen.setStill(slot, tex);
+        tints[slot] = averageColor(tex.image as CanvasImageSource);
+        done();
+      });
+    };
+
+    const scheduleNext = () => {
+      window.clearTimeout(cycleTimer);
+      if (urls.length < 2 || latest.current.reducedMotion) return;
+      const back: 0 | 1 = front === 0 ? 1 : 0;
+      nextReady = false;
+      loadInto(back, urls[nextIndex % urls.length], () => {
+        nextReady = true;
+      });
+      cycleTimer = window.setTimeout(function tryFade() {
+        if (document.hidden || !nextReady) {
+          cycleTimer = window.setTimeout(tryFade, 1000);
+          return;
+        }
+        fade = { start: performance.now() };
         invalidate();
+      }, STILL_SECONDS * 1000);
+    };
+
+    const setStills = (next: string[]) => {
+      if (next.join("|") === urls.join("|")) return;
+      urls = next;
+      generation++;
+      window.clearTimeout(cycleTimer);
+      fade = null;
+      front = 0;
+      screen.setMix(0);
+      nextIndex = 1;
+      if (!urls.length) return;
+      loadInto(0, urls[0], () => {
+        applyFilmLight(0);
+        if (latest.current.reducedMotion) {
+          show = 1;
+          room.setShow(1);
+        } else if (show < 1 && !showTween) {
+          showTween = { start: performance.now() + 700, duration: 3200 };
+        }
+        invalidate();
+        scheduleNext();
       });
     };
 
@@ -333,10 +375,24 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
         if (t >= 1) tween = null;
         dirty = true;
       }
-      if (curtainTween) {
-        const t = Math.max(0, Math.min(1, (now - curtainTween.start) / curtainTween.duration));
-        applyCurtain(easeInOutCubic(t));
-        if (t >= 1) curtainTween = null;
+      if (showTween) {
+        const t = Math.max(0, Math.min(1, (now - showTween.start) / showTween.duration));
+        show = easeInOutCubic(t);
+        room.setShow(show);
+        if (t >= 1) showTween = null;
+        dirty = true;
+      }
+      if (fade) {
+        const t = Math.min(1, (now - fade.start) / CROSSFADE_MS);
+        const k = easeInOutCubic(t);
+        screen.setMix(front === 0 ? k : 1 - k);
+        applyFilmLight(k);
+        if (t >= 1) {
+          fade = null;
+          front = front === 0 ? 1 : 0;
+          nextIndex++;
+          scheduleNext();
+        }
         dirty = true;
       }
       if (!dirty) return;
@@ -351,7 +407,7 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
         paint();
       },
       setMode: (m, instant) => moveCamera(m, Boolean(instant)),
-      setBackdrop,
+      setStills,
     };
 
     resize();
@@ -361,6 +417,8 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
 
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(cycleTimer);
+      generation++;
       ro.disconnect();
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
@@ -369,6 +427,7 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
       composer.dispose();
       target.dispose();
       room.dispose();
+      environment.dispose();
       renderer.dispose();
       canvas.remove();
       api.current = null;
@@ -376,8 +435,8 @@ export function CinemaScene({ backdropUrl, selectedId, mode, reducedMotion, onPi
   }, []);
 
   useEffect(() => {
-    api.current?.setBackdrop(backdropUrl);
-  }, [backdropUrl]);
+    api.current?.setStills(stills);
+  }, [stills]);
 
   useEffect(() => {
     api.current?.setSelected(selectedId);

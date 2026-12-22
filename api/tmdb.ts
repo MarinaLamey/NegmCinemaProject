@@ -20,7 +20,7 @@ const ALLOWED_PATHS = [
   /^discover\/movie$/,
   /^genre\/movie\/list$/,
   /^movie\/\d{1,9}$/,
-  /^movie\/\d{1,9}\/(credits|videos|recommendations|reviews)$/,
+  /^movie\/\d{1,9}\/(credits|videos|recommendations|reviews|images)$/,
   /^person\/\d{1,9}$/,
   /^person\/\d{1,9}\/movie_credits$/,
 ];
@@ -36,6 +36,7 @@ const PARAM_RULES: Record<string, RegExp> = {
   sort_by: /^(popularity|vote_average|primary_release_date|revenue)\.(asc|desc)$/,
   "vote_average.gte": /^(10|\d(\.\d)?)$/,
   "vote_count.gte": /^\d{1,5}$/,
+  include_image_language: /^(null|[a-z]{2})(,(null|[a-z]{2})){0,2}$/,
 };
 
 function send(res: ServerResponse, status: number, body: unknown) {
